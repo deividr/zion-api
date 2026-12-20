@@ -143,4 +143,7 @@ func orderRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
 	router.PUT("/orders/:id", orderController.Update)
 	router.DELETE("/orders/:id", orderController.Delete)
 	router.POST("/orders", orderController.Create)
+	router.POST("/orders/:id/print-result", orderController.SetPrintResult)
+	router.POST("/orders/:id/reprint", orderController.RequestPrint)
+	router.POST("/print-queue/claim", orderController.ClaimNextPrint)
 }

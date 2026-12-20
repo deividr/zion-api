@@ -103,3 +103,49 @@ func (c *OrderController) Create(ctx *gin.Context) {
 
 	ctx.IndentedJSON(http.StatusCreated, createdOrder)
 }
+
+func (c *OrderController) ClaimNextPrint(ctx *gin.Context) {
+	order, err := c.useCase.ClaimNextPrint()
+	if err != nil {
+		c.logger.Error("Failed to claim next print", err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to claim next print"})
+		return
+	}
+
+	if order == nil {
+		ctx.Status(http.StatusNoContent)
+		return
+	}
+
+	ctx.IndentedJSON(http.StatusOK, order)
+}
+
+type printResultInput struct {
+	Success *bool `json:"success" binding:"required"`
+}
+
+func (c *OrderController) SetPrintResult(ctx *gin.Context) {
+	var input printResultInput
+	if err := ctx.ShouldBindJSON(&input); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"message": "Invalid print result"})
+		return
+	}
+
+	if err := c.useCase.SetPrintResult(ctx.Param("id"), *input.Success); err != nil {
+		c.logger.Error("Failed to save print result", err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to save print result"})
+		return
+	}
+
+	ctx.Status(http.StatusNoContent)
+}
+
+func (c *OrderController) RequestPrint(ctx *gin.Context) {
+	if err := c.useCase.RequestPrint(ctx.Param("id")); err != nil {
+		c.logger.Error("Failed to request print", err)
+		ctx.JSON(http.StatusNotFound, gin.H{"message": "Order not found"})
+		return
+	}
+
+	ctx.Status(http.StatusNoContent)
+}

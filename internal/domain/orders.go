@@ -12,6 +12,7 @@ type Order struct {
 	OrderLocal   *string        `json:"orderLocal"`
 	Observations *string        `json:"observations"`
 	IsPickedUp   *bool          `json:"isPickedUp"`
+	PrintStatus  string         `json:"printStatus"`
 	Products     []OrderProduct `json:"products"`
 	CreatedAt    time.Time      `json:"createdAt"`
 	UpdatedAt    *time.Time     `json:"updatedAt"`
@@ -51,4 +52,7 @@ type OrderRepository interface {
 	Update(Order) error
 	Delete(id string) error
 	Create(order Order) (*Order, error)
+	ClaimNextPrint(staleAfter time.Duration) (*Order, error)
+	SetPrintResult(id string, success bool) error
+	RequestPrint(id string) error
 }

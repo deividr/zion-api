@@ -3,7 +3,9 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/deividr/zion-api/internal/domain"
@@ -79,6 +81,7 @@ func (r *PgOrderRepository) FindAll(pagination domain.Pagination, filters domain
 			"o.order_local",
 			"o.observations",
 			"o.is_picked_up",
+			"o.print_status",
 		).
 		Column(customerQuery).
 		OrderBy("o.pickup_date DESC").
@@ -112,6 +115,7 @@ func (r *PgOrderRepository) FindAll(pagination domain.Pagination, filters domain
 			&order.OrderLocal,
 			&order.Observations,
 			&order.IsPickedUp,
+			&order.PrintStatus,
 			&customerJson,
 		); err != nil {
 			return nil, domain.Pagination{}, fmt.Errorf("error scanning order data: %w", err)
@@ -147,6 +151,7 @@ func (r *PgOrderRepository) FindById(id string) (*domain.Order, error) {
 			   o.order_local,
 			   o.observations,
 			   o.is_picked_up,
+			   o.print_status,
 			   CASE
 				   WHEN a.id IS NULL THEN NULL
 				   ELSE JSON_BUILD_OBJECT(
@@ -211,6 +216,7 @@ func (r *PgOrderRepository) FindById(id string) (*domain.Order, error) {
 		&order.OrderLocal,
 		&order.Observations,
 		&order.IsPickedUp,
+		&order.PrintStatus,
 		&addressJSON,
 		&customerJSON,
 		&productsJSON,
@@ -324,6 +330,8 @@ func (r *PgOrderRepository) Update(order domain.Order) error {
 		Set("observations", order.Observations).
 		Set("is_picked_up", order.IsPickedUp).
 		Set("address_id", addressID).
+		Set("print_status", "pending").
+		Set("print_requested_at", squirrel.Expr("now()")).
 		Where(squirrel.Eq{"id": order.Id}).
 		Where(squirrel.Eq{"is_deleted": false}).ToSql()
 	if err != nil {
@@ -368,8 +376,8 @@ func (r *PgOrderRepository) Create(order domain.Order) (*domain.Order, error) {
 	}
 
 	insertBuilder, args, errQB := r.qb.Insert("orders").
-		Columns("order_number", "pickup_date", "customer_id", "employee_id", "order_local", "observations", "is_picked_up", "address_id").
-		Values(500, order.PickupDate, order.Customer.Id, order.Employee, order.OrderLocal, order.Observations, order.IsPickedUp, addressID).
+		Columns("order_number", "pickup_date", "customer_id", "employee_id", "order_local", "observations", "is_picked_up", "address_id", "print_status", "print_requested_at").
+		Values(500, order.PickupDate, order.Customer.Id, order.Employee, order.OrderLocal, order.Observations, order.IsPickedUp, addressID, "pending", squirrel.Expr("now()")).
 		Suffix("RETURNING id").
 		ToSql()
 
@@ -392,5 +400,64 @@ func (r *PgOrderRepository) Create(order domain.Order) (*domain.Order, error) {
 
 	order.Id = orderID
 	order.Number = "500" // TODO: get number from sequence
+	order.PrintStatus = "pending"
 	return &order, nil
+}
+
+// ClaimNextPrint hands the oldest pending order to one print station only; a claim older
+// than staleAfter is treated as abandoned (station closed mid-print) and handed out again.
+func (r *PgOrderRepository) ClaimNextPrint(staleAfter time.Duration) (*domain.Order, error) {
+	var orderID string
+	err := r.db.QueryRow(context.Background(), `
+		UPDATE orders
+		SET print_status = 'printing', print_claimed_at = now()
+		WHERE id = (
+			SELECT id FROM orders
+			WHERE is_deleted = false
+			  AND (print_status = 'pending'
+			       OR (print_status = 'printing' AND print_claimed_at < now() - make_interval(secs => $1)))
+			ORDER BY print_requested_at
+			LIMIT 1
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING id
+	`, staleAfter.Seconds()).Scan(&orderID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error claiming next print: %w", err)
+	}
+
+	return r.FindById(orderID)
+}
+
+// SetPrintResult only settles a claimed order: if the order was edited mid-print it is
+// pending again and must keep its new print request.
+func (r *PgOrderRepository) SetPrintResult(id string, success bool) error {
+	_, err := r.db.Exec(context.Background(), `
+		UPDATE orders
+		SET print_status = CASE WHEN $2 THEN 'printed' ELSE 'failed' END,
+		    printed_at = CASE WHEN $2 THEN now() ELSE printed_at END
+		WHERE id = $1 AND print_status = 'printing'
+	`, id, success)
+	if err != nil {
+		return fmt.Errorf("error saving print result: %w", err)
+	}
+	return nil
+}
+
+func (r *PgOrderRepository) RequestPrint(id string) error {
+	tag, err := r.db.Exec(context.Background(), `
+		UPDATE orders
+		SET print_status = 'pending', print_requested_at = now()
+		WHERE id = $1 AND is_deleted = false
+	`, id)
+	if err != nil {
+		return fmt.Errorf("error requesting print: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("order not found")
+	}
+	return nil
 }

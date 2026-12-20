@@ -29,6 +29,9 @@ type UpdateOrderInput struct {
 	Products     []domain.OrderProduct `json:"products"`
 }
 
+// A print station that holds a claim longer than this is assumed gone, and the order is handed out again.
+const printClaimTimeout = 2 * time.Minute
+
 type OrderUseCase struct {
 	repo         domain.OrderRepository
 	addressRepo  domain.AddressRepository
@@ -118,4 +121,26 @@ func (uc *OrderUseCase) Create(input CreateOrderInput) (*domain.Order, error) {
 	}
 
 	return createdOrder, nil
+}
+
+func (uc *OrderUseCase) ClaimNextPrint() (*domain.Order, error) {
+	order, err := uc.repo.ClaimNextPrint(printClaimTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("error claiming next print: %v", err)
+	}
+	return order, nil
+}
+
+func (uc *OrderUseCase) SetPrintResult(id string, success bool) error {
+	if err := uc.repo.SetPrintResult(id, success); err != nil {
+		return fmt.Errorf("error saving print result: %v", err)
+	}
+	return nil
+}
+
+func (uc *OrderUseCase) RequestPrint(id string) error {
+	if err := uc.repo.RequestPrint(id); err != nil {
+		return fmt.Errorf("error requesting print: %v", err)
+	}
+	return nil
 }
