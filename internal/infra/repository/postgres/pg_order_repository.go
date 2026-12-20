@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/Masterminds/squirrel"
@@ -12,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+const firstWeeklyOrderNumber = 500
 
 type PgOrderRepository struct {
 	db *pgxpool.Pool
@@ -375,9 +378,14 @@ func (r *PgOrderRepository) Create(order domain.Order) (*domain.Order, error) {
 		addressID = &order.Address.Id
 	}
 
+	orderNumber, err := nextWeeklyOrderNumber(tx)
+	if err != nil {
+		return nil, err
+	}
+
 	insertBuilder, args, errQB := r.qb.Insert("orders").
 		Columns("order_number", "pickup_date", "customer_id", "employee_id", "order_local", "observations", "is_picked_up", "address_id", "print_status", "print_requested_at").
-		Values(500, order.PickupDate, order.Customer.Id, order.Employee, order.OrderLocal, order.Observations, order.IsPickedUp, addressID, "pending", squirrel.Expr("now()")).
+		Values(orderNumber, order.PickupDate, order.Customer.Id, order.Employee, order.OrderLocal, order.Observations, order.IsPickedUp, addressID, "pending", squirrel.Expr("now()")).
 		Suffix("RETURNING id").
 		ToSql()
 
@@ -399,9 +407,25 @@ func (r *PgOrderRepository) Create(order domain.Order) (*domain.Order, error) {
 	}
 
 	order.Id = orderID
-	order.Number = "500" // TODO: get number from sequence
+	order.Number = strconv.Itoa(orderNumber)
 	order.PrintStatus = "pending"
 	return &order, nil
+}
+
+// nextWeeklyOrderNumber restarts at 500 every Monday in São Paulo; the upsert locks the week's
+// counter row, so concurrent orders never get the same number.
+func nextWeeklyOrderNumber(tx pgx.Tx) (int, error) {
+	var number int
+	err := tx.QueryRow(context.Background(), `
+		INSERT INTO order_number_counters (week_start, last_number)
+		VALUES (date_trunc('week', now() AT TIME ZONE 'America/Sao_Paulo')::date, $1)
+		ON CONFLICT (week_start) DO UPDATE SET last_number = order_number_counters.last_number + 1
+		RETURNING last_number
+	`, firstWeeklyOrderNumber).Scan(&number)
+	if err != nil {
+		return 0, fmt.Errorf("error generating order number: %w", err)
+	}
+	return number, nil
 }
 
 // ClaimNextPrint hands the oldest pending order to one print station only; a claim older
