@@ -253,8 +253,8 @@ func main() {
 		}
 
 		_, err = dbNewPool.Exec(context.Background(),
-			`INSERT INTO orders (id, order_number, pickup_date, created_at, customer_id, employee_id, order_local, observations, is_picked_up, address_id)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			`INSERT INTO orders (id, order_number, pickup_date, created_at, customer_id, employee_id, order_local, observations, is_picked_up, address_id, print_status)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'printed')`,
 			order.Id,
 			order.Number,
 			order.PickupDate,
@@ -365,6 +365,10 @@ func main() {
 		fmt.Println("Erro ao finalizar a barra de progresso:", err)
 	}
 
+	if err := seedWeeklyOrderNumberCounters(dbNewPool); err != nil {
+		fmt.Println("Erro ao preencher order_number_counters:", err)
+	}
+
 	fmt.Printf(" === ESTATÍSTICAS FINAIS === ")
 	fmt.Printf("Total de pedidos únicos processados: %d\n", len(orders))
 	fmt.Printf("Sucessos: %d\n", atomic.LoadInt64(&successCount))
@@ -373,4 +377,15 @@ func main() {
 		successRate := float64(atomic.LoadInt64(&successCount)) / float64(len(orders)) * 100
 		fmt.Printf("Taxa de sucesso: %.2f%%\n", successRate)
 	}
+}
+
+func seedWeeklyOrderNumberCounters(pool *pgxpool.Pool) error {
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO order_number_counters (week_start, last_number)
+		SELECT date_trunc('week', (created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Sao_Paulo')::date,
+		       max(order_number)
+		FROM orders
+		GROUP BY 1
+		ON CONFLICT (week_start) DO UPDATE SET last_number = GREATEST(order_number_counters.last_number, EXCLUDED.last_number)`)
+	return err
 }
