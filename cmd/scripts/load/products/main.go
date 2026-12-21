@@ -85,17 +85,31 @@ func main() {
 		progressbar.OptionSetRenderBlankState(true),
 	)
 
+	categoryIds, err := loadCategoryIds(dbNewPool)
+	if err != nil {
+		fmt.Println("Erro ao carregar categorias:", err)
+		return
+	}
+
 	var successCount int64
 	var errorCount int64
 	wg := sync.WaitGroup{}
 
 	for _, product := range products {
+		categoryName, ok := categoryByOldId[product.OldId]
+		if !ok {
+			fmt.Printf("Produto sem categoria mapeada, usando %s: %d - %s\n", fallbackCategory, product.OldId, product.Name)
+			categoryName = fallbackCategory
+		}
+		product.CategoryId = categoryIds[categoryName]
+
 		wg.Add(1)
 		go func(product Product) {
 			defer wg.Done()
-			_, err = dbNewPool.Exec(context.Background(),
-				`INSERT INTO products (old_id, name, value, unity_type) VALUES ($1, $2, $3, $4)`,
-				product.OldId, product.Name, product.Value, product.UnityType)
+			defer bar.Add(1)
+			_, err := dbNewPool.Exec(context.Background(),
+				`INSERT INTO products (old_id, name, value, unity_type, category_id) VALUES ($1, $2, $3, $4, $5)`,
+				product.OldId, product.Name, product.Value, product.UnityType, product.CategoryId)
 			if err != nil {
 				atomic.AddInt64(&errorCount, 1)
 				fmt.Println("Erro ao inserir no PostgreSQL: ", err)
@@ -106,12 +120,11 @@ func main() {
 		}(product)
 	}
 
-	dbNewPool.Exec(context.Background(), `UPDATE products SET category_id = (SELECT id FROM category_products WHERE name = 'Bebidas') WHERE unity_type = 'LT';`)
-	dbNewPool.Exec(context.Background(), `UPDATE products SET category_id = (SELECT id FROM category_products WHERE name = 'Saladas') WHERE name ILIKE '{%maionese%,%\salpicão%}';`)
-	dbNewPool.Exec(context.Background(), `UPDATE products SET category_id = (SELECT id FROM category_products WHERE name = 'Massas') WHERE unity_type = 'KG' ;`)
-	dbNewPool.Exec(context.Background(), `UPDATE products SET category_id = (SELECT id FROM category_products WHERE name = 'Bebidas') WHERE name ~* '(coca|fanta|guarana|tubaina|suco|água|vinho)';`)
-	dbNewPool.Exec(context.Background(), `UPDATE products SET category_id = (SELECT id FROM category_products WHERE name = 'Diversos') WHERE category_id IS NULL;`)
-	dbNewPool.Exec(context.Background(), `ALTER TABLE products ALTER COLUMN category_id SET NOT NULL;`)
+	wg.Wait()
+
+	if _, err := dbNewPool.Exec(context.Background(), `ALTER TABLE products ALTER COLUMN category_id SET NOT NULL;`); err != nil {
+		fmt.Println("Erro ao tornar category_id obrigatório:", err)
+	}
 
 	bar.Finish()
 
@@ -120,4 +133,32 @@ func main() {
 	fmt.Printf("Sucessos: %d\n", atomic.LoadInt64(&successCount))
 	fmt.Printf("Erros: %d\n", atomic.LoadInt64(&errorCount))
 	fmt.Printf("Taxa de sucesso: %.2f%%\n", float64(atomic.LoadInt64(&successCount))/float64(len(products))*100)
+}
+
+func loadCategoryIds(pool *pgxpool.Pool) (map[string]string, error) {
+	rows, err := pool.Query(context.Background(), `SELECT id, name FROM category_products`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		ids[name] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for _, name := range categoryByOldId {
+		if _, ok := ids[name]; !ok {
+			return nil, fmt.Errorf("categoria %q não existe em category_products", name)
+		}
+	}
+
+	return ids, nil
 }

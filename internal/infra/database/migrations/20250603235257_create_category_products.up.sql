@@ -11,3 +11,6 @@ INSERT INTO category_products (name, description) VALUES ('Bebidas', 'Bebidas e 
 INSERT INTO category_products (name, description) VALUES ('Carnes', 'Carnes, frangos, peixes, etc.');
 INSERT INTO category_products (name, description) VALUES ('Saladas', 'Maionese, salpicão, antepastos, etc.');
 INSERT INTO category_products (name, description) VALUES ('Sobremesas', 'Sobremesas, doces, etc.');
+
+INSERT INTO category_products (name, description) VALUES ('Pizzas', 'Pizzas e brotos');
+INSERT INTO category_products (name, description) VALUES ('Salgados', 'Tortas salgadas, empadas, bolinhos, etc.');

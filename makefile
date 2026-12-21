@@ -13,7 +13,7 @@ migrate_down_last:
 	migrate -path=internal/infra/database/migrations -database "${DATABASE_URL_MIGRATE}" -verbose down 1
 
 load_products:
-	go run cmd/scripts/load/products/main.go
+	go run ./cmd/scripts/load/products
 
 load_customers:
 	go run cmd/scripts/load/customers/main.go
