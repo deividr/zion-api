@@ -20,13 +20,22 @@ import (
 )
 
 func convertDistanceToInt8(distanceStr string) (int, error) {
-	cleanStr := strings.TrimSpace(strings.ReplaceAll(distanceStr, "km", ""))
-	distance, err := strconv.ParseFloat(cleanStr, 64)
+	cleanStr := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(distanceStr), ",", "."))
+	divisor := 1.0
+	switch {
+	case strings.HasSuffix(cleanStr, "km"):
+		cleanStr = strings.TrimSuffix(cleanStr, "km")
+	case strings.HasSuffix(cleanStr, "m"):
+		cleanStr = strings.TrimSuffix(cleanStr, "m")
+		divisor = 1000
+	}
+
+	distance, err := strconv.ParseFloat(strings.TrimSpace(cleanStr), 64)
 	if err != nil {
 		return 0, fmt.Errorf("error ao converter distância: %v", err)
 	}
 
-	return int(math.Ceil(distance)), nil
+	return int(math.Ceil(distance / divisor)), nil
 }
 
 func main() {
@@ -56,7 +65,12 @@ func main() {
 	}
 	defer dbOldPool.Close()
 
-	results, err2 := dbOldPool.Query("SELECT cd_endereco, cd_cliente, cd_cep, ds_logradouro, nr_logradouro, ds_bairro, ds_cidade, ds_uf, ds_complemento, ds_distancia FROM endereco WHERE ds_logradouro != '' AND cd_cep != '';")
+	results, err2 := dbOldPool.Query(`
+		SELECT e.cd_endereco, e.cd_cliente, IFNULL(e.cd_cep, ''), e.ds_logradouro, IFNULL(e.nr_logradouro, ''),
+		       IFNULL(e.ds_bairro, ''), IFNULL(e.ds_cidade, ''), IFNULL(e.ds_uf, ''), IFNULL(e.ds_complemento, ''), e.ds_distancia,
+		       e.cd_endereco = (SELECT MAX(e2.cd_endereco) FROM endereco e2 WHERE e2.cd_cliente = e.cd_cliente AND TRIM(e2.ds_logradouro) != '') AS is_default
+		  FROM endereco e
+		 WHERE TRIM(e.ds_logradouro) != '';`)
 	if err2 != nil {
 		fmt.Println("Erro na query", err2)
 		return
@@ -65,6 +79,7 @@ func main() {
 	type AddressWithCustomer struct {
 		Address       domain.Address
 		OldCustomerId *string
+		IsDefault     bool
 	}
 
 	var oldAddresses []AddressWithCustomer
@@ -73,6 +88,7 @@ func main() {
 		var address domain.Address
 		var oldCustomerId *string
 		var distanceStr *string
+		var isDefault bool
 
 		err := results.Scan(
 			&address.OldId,
@@ -85,15 +101,18 @@ func main() {
 			&address.State,
 			&address.AditionalDetails,
 			&distanceStr,
+			&isDefault,
 		)
 		if err != nil {
+			fmt.Println("Erro no scan do endereço:", err)
 			continue
 		}
 
 		if distanceStr != nil {
 			result, err := convertDistanceToInt8(*distanceStr)
 			if err != nil {
-				continue
+				fmt.Printf("Distância inválida no endereço %s, usando 0: %v\n", *address.OldId, err)
+				result = 0
 			}
 			address.Distance = &result
 		} else {
@@ -104,6 +123,7 @@ func main() {
 		oldAddresses = append(oldAddresses, AddressWithCustomer{
 			Address:       address,
 			OldCustomerId: oldCustomerId,
+			IsDefault:     isDefault,
 		})
 	}
 
@@ -165,7 +185,7 @@ func main() {
 				 VALUES ($1, $2, $3)`,
 				addressId,
 				customerId,
-				true,
+				addrWithCustomer.IsDefault,
 			)
 			if err != nil {
 				fmt.Println("Erro ao inserir relacionamento address_customer:", err)
@@ -194,5 +214,5 @@ func main() {
 	fmt.Printf("Total processados: %d\n", len(oldAddresses))
 	fmt.Printf("Sucessos: %d\n", atomic.LoadInt64(&successCount))
 	fmt.Printf("Erros: %d\n", atomic.LoadInt64(&errorCount))
-	fmt.Printf("Taxa de sucesso: %.2f%%\n", float64((atomic.LoadInt64(&successCount)/int64(len(oldAddresses)))*100))
+	fmt.Printf("Taxa de sucesso: %.2f%%\n", float64(atomic.LoadInt64(&successCount))/float64(len(oldAddresses))*100)
 }
