@@ -2,20 +2,15 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/deividr/zion-api/cmd/scripts/load/loaddb"
 	"github.com/deividr/zion-api/internal/domain"
-
-	_ "github.com/go-sql-driver/mysql"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/joho/godotenv"
 	"github.com/schollz/progressbar/v3"
 )
 
@@ -39,30 +34,12 @@ func convertDistanceToInt8(distanceStr string) (int, error) {
 }
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		fmt.Printf("erro ao carregar .env: %v", err)
-		return
-	}
-
-	dbNewPool, err := pgxpool.New(context.Background(), os.Getenv("DATABASE_URL_LOAD"))
+	dbNewPool, dbOldPool, err := loaddb.Connect("")
 	if err != nil {
-		fmt.Println("Erro ao conectar no PostgreSQL:", err)
+		fmt.Println(err)
 		return
 	}
 	defer dbNewPool.Close()
-
-	user := os.Getenv("MYSQL_USER")
-	password := os.Getenv("MYSQL_PASSWORD")
-	host := os.Getenv("MYSQL_HOST")
-	port := os.Getenv("MYSQL_PORT")
-	dbname := os.Getenv("MYSQL_DATABASE")
-
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s", user, password, host, port, dbname)
-	dbOldPool, err := sql.Open("mysql", dsn)
-	if err != nil {
-		fmt.Println("Erro na conexão com o banco MySql", err)
-		return
-	}
 	defer dbOldPool.Close()
 
 	results, err2 := dbOldPool.Query(`
@@ -148,9 +125,16 @@ func main() {
 		address := addrWithCustomer.Address
 		oldCustomerId := addrWithCustomer.OldCustomerId
 
-		// Inserir o endereço e obter o ID gerado
+		tx, err := dbNewPool.Begin(context.Background())
+		if err != nil {
+			fmt.Println("Erro ao abrir transação:", err)
+			atomic.AddInt64(&errorCount, 1)
+			return
+		}
+		defer tx.Rollback(context.Background())
+
 		var addressId string
-		err := dbNewPool.QueryRow(context.Background(),
+		err = tx.QueryRow(context.Background(),
 			`INSERT INTO addresses (old_id, cep, street, number, neighborhood, city, state, aditional_details, distance)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			 RETURNING id`,
@@ -170,17 +154,16 @@ func main() {
 			return
 		}
 
-		// Se tiver customer_id, criar o relacionamento
 		if oldCustomerId != nil {
 			var customerId string
-			err := dbNewPool.QueryRow(context.Background(), `SELECT id FROM customers WHERE old_id = $1`, oldCustomerId).Scan(&customerId)
+			err := tx.QueryRow(context.Background(), `SELECT id FROM customers WHERE old_id = $1`, oldCustomerId).Scan(&customerId)
 			if err != nil {
 				fmt.Println("Erro ao buscar customer_id:", err)
 				atomic.AddInt64(&errorCount, 1)
 				return
 			}
 
-			_, err = dbNewPool.Exec(context.Background(),
+			_, err = tx.Exec(context.Background(),
 				`INSERT INTO address_customers (address_id, customer_id, is_default)
 				 VALUES ($1, $2, $3)`,
 				addressId,
@@ -192,6 +175,12 @@ func main() {
 				atomic.AddInt64(&errorCount, 1)
 				return
 			}
+		}
+
+		if err := tx.Commit(context.Background()); err != nil {
+			fmt.Println("Erro ao confirmar endereço:", err)
+			atomic.AddInt64(&errorCount, 1)
+			return
 		}
 
 		atomic.AddInt64(&successCount, 1)

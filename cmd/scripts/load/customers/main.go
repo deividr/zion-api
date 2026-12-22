@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/joho/godotenv"
+	"github.com/deividr/zion-api/cmd/scripts/load/loaddb"
 	"github.com/schollz/progressbar/v3"
 )
 
@@ -26,33 +23,20 @@ type Customer struct {
 }
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		fmt.Println("Erro ao carregar .env: ", err)
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		fmt.Println("Erro ao carregar fuso horário:", err)
 		return
 	}
 
-	dbNewPool, err := pgxpool.New(context.Background(), os.Getenv("DATABASE_URL_LOAD"))
+	dbNewPool, dbOldPool, err := loaddb.Connect("")
 	if err != nil {
-		fmt.Println("Erro ao conectar no PostgreSQL:", err)
+		fmt.Println(err)
 		return
 	}
 	defer dbNewPool.Close()
-
-	user := os.Getenv("MYSQL_USER")
-	password := os.Getenv("MYSQL_PASSWORD")
-	host := os.Getenv("MYSQL_HOST")
-	port := os.Getenv("MYSQL_PORT")
-	dbname := os.Getenv("MYSQL_DATABASE")
-
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s", user, password, host, port, dbname)
-	dbOldPool, err := sql.Open("mysql", dsn)
-	if err != nil {
-		fmt.Println("Erro na conexão com o banco MySql", err)
-		return
-	}
 	defer dbOldPool.Close()
 
-	// Contar total de registros primeiro
 	var totalCount int
 	err = dbOldPool.QueryRow("SELECT COUNT(*) FROM cliente").Scan(&totalCount)
 	if err != nil {
@@ -83,15 +67,21 @@ func main() {
 			&createdAtRaw,
 		)
 		if err3 != nil {
+			fmt.Println("Erro no scan do cliente:", err3)
 			continue
 		}
 
-		createdAt, err := time.Parse("2006-01-02 15:04:05", string(createdAtRaw))
+		createdAt, err := time.ParseInLocation("2006-01-02 15:04:05", string(createdAtRaw), loc)
 		if err != nil {
+			fmt.Printf("Data de criação inválida no cliente %s: %v\n", customer.OldId, err)
 			continue
 		}
 
-		customer.CreatedAt = createdAt
+		if customer.Phone2 != nil && strings.TrimSpace(*customer.Phone2) == "" {
+			customer.Phone2 = nil
+		}
+
+		customer.CreatedAt = createdAt.UTC()
 		customers = append(customers, customer)
 	}
 
@@ -118,7 +108,7 @@ func main() {
 			defer wg.Done()
 			defer bar.Add(1)
 
-			_, err = dbNewPool.Exec(context.Background(),
+			_, err := dbNewPool.Exec(context.Background(),
 				`INSERT INTO customers (name, phone, phone2, email, old_id, created_at) 
 				 VALUES ($1, $2, $3, $4, $5, $6)`,
 				customer.Name,
