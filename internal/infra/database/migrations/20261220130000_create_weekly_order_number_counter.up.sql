@@ -8,6 +8,6 @@ CREATE TABLE order_number_counters (
 -- created_at is a timestamp without time zone written by now() on a UTC database.
 INSERT INTO order_number_counters (week_start, last_number)
 SELECT date_trunc('week', (created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Sao_Paulo')::date,
-       max(order_number)
+       GREATEST(max(order_number), 499)
 FROM orders
 GROUP BY 1;
