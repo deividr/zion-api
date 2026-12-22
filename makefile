@@ -24,4 +24,4 @@ load_addresses:
 load_orders:
 	go run cmd/scripts/load/orders/main.go
 
-.PHONY: create_migration migrate_up migrate_down migrate_down_one load_products load_customers load_addresses load_orders
+.PHONY: create_migration migrate_up migrate_down migrate_down_last load_products load_customers load_addresses load_orders

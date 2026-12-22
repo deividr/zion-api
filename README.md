@@ -55,7 +55,7 @@ zion-api/
 
 ### Prerequisites
 
-- Go 1.18 or higher
+- Go 1.25 or higher
 - PostgreSQL 13 or higher
 - Make (optional, for using Makefile commands)
 
@@ -84,7 +84,7 @@ zion-api/
 4. Run database migrations:
 
    ```bash
-   make migration_up
+   make migrate_up
    ```
 
 5. Start the server:
@@ -132,28 +132,25 @@ Authorization: Bearer <your_jwt_token>
 Run the test suite:
 
 ```bash
-make test
+go test ./...
 ```
 
-Run tests with coverage:
-
-```bash
-make test_coverage
-```
+Repository tests that need PostgreSQL are skipped unless `ZION_TEST_DATABASE_URL` points to a migrated database.
 
 ## 🛠️ Development
 
 ### Makefile Commands
 
-| Command               | Description                           |
-| --------------------- | ------------------------------------- |
-| `make run`            | Start the API server                  |
-| `make build`          | Build the application                 |
-| `make test`           | Run tests                             |
-| `make migration_up`   | Apply database migrations             |
-| `make migration_down` | Rollback database migrations          |
-| `make load_products`  | Import products from legacy database  |
-| `make load_customers` | Import customers from legacy database |
+| Command                                 | Description                            |
+| --------------------------------------- | -------------------------------------- |
+| `make migrate_up`                       | Apply database migrations              |
+| `make migrate_down`                     | Roll back all database migrations      |
+| `make migrate_down_last`                | Roll back the last migration           |
+| `make create_migration name=<desc>`     | Create a new migration pair            |
+| `make load_products`                    | Import products from legacy database   |
+| `make load_customers`                   | Import customers from legacy database  |
+| `make load_addresses`                   | Import addresses from legacy database  |
+| `make load_orders`                      | Import orders from legacy database     |
 
 ### Adding a New Entity
 
@@ -166,15 +163,17 @@ make test_coverage
 
 ## 🔄 Data Migration
 
-The project includes scripts to migrate data from a legacy MySQL database to PostgreSQL:
+The project includes scripts to migrate data from a legacy MySQL database to PostgreSQL. They read the legacy database from the `MYSQL_*` variables and write to `DATABASE_URL_LOAD`. Run them once, in this order, against a freshly migrated database: they are not idempotent, and a rerun duplicates rows.
 
 ```bash
-# Import products
+make migrate_up
 make load_products
-
-# Import customers
 make load_customers
+make load_addresses
+make load_orders
 ```
+
+`load_products` and `load_customers` are independent; `load_addresses` needs customers, and `load_orders` needs all three. `load_orders` also seeds the weekly order number counter.
 
 ## 🤝 Contributing
 

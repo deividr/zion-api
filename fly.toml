@@ -6,7 +6,6 @@ primary_region = 'gru'
 GO_VERSION = '1.25.5'
 
 [env]
-PORT = '8080'
 TIGRIS_PUBLIC_URL_BASE = 'https://zion-assets.t3.storage.dev'
 
 [http_service]
