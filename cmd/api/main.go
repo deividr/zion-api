@@ -48,6 +48,7 @@ func main() {
 	customerRoutes(protected, dbPool)
 	categoryRoutes(protected, dbPool)
 	orderRoutes(protected, dbPool)
+	reportRoutes(protected, dbPool)
 	uploadRoutes(protected)
 
 	r.Run(":8000")
@@ -146,4 +147,12 @@ func orderRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
 	router.POST("/orders/:id/print-result", orderController.SetPrintResult)
 	router.POST("/orders/:id/reprint", orderController.RequestPrint)
 	router.POST("/print-queue/claim", orderController.ClaimNextPrint)
+}
+
+func reportRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
+	reportRepo := postgres.NewPgReportRepository(pool)
+	reportUseCase := usecase.NewReportUseCase(reportRepo)
+	reportController := controller.NewReportController(reportUseCase)
+
+	router.GET("/reports/sales", reportController.GetSales)
 }
