@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/deividr/zion-api/internal/domain"
@@ -14,42 +15,40 @@ func NewCategoryProductUseCase(repo domain.CategoryProductRepository) *CategoryP
 	return &CategoryProductUseCase{repo: repo}
 }
 
-func (uc *CategoryProductUseCase) GetAll() ([]domain.CategoryProduct, error) {
-	categories, err := uc.repo.FindAll()
+func (uc *CategoryProductUseCase) GetAll(ctx context.Context) ([]domain.CategoryProduct, error) {
+	categories, err := uc.repo.FindAll(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("erro ao buscar categorias: %v", err)
+		return nil, fmt.Errorf("erro ao buscar categorias: %w", err)
 	}
 	return categories, nil
 }
 
-func (uc *CategoryProductUseCase) GetById(id string) (*domain.CategoryProduct, error) {
-	category, err := uc.repo.FindById(id)
+func (uc *CategoryProductUseCase) GetById(ctx context.Context, id string) (*domain.CategoryProduct, error) {
+	category, err := uc.repo.FindById(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("erro ao buscar categoria: %v", err)
+		return nil, fmt.Errorf("erro ao buscar categoria: %w", err)
 	}
 	return category, nil
 }
 
-func (uc *CategoryProductUseCase) Update(category domain.CategoryProduct) error {
-	err := uc.repo.Update(category)
-	if err != nil {
-		return fmt.Errorf("erro ao atualizar categoria: %v", err)
+func (uc *CategoryProductUseCase) Update(ctx context.Context, category domain.CategoryProduct) error {
+	if err := uc.repo.Update(ctx, category); err != nil {
+		return fmt.Errorf("erro ao atualizar categoria: %w", err)
 	}
 	return nil
 }
 
-func (uc *CategoryProductUseCase) Delete(id string) error {
-	err := uc.repo.Delete(id)
-	if err != nil {
-		return fmt.Errorf("erro ao deletar categoria: %v", err)
+func (uc *CategoryProductUseCase) Delete(ctx context.Context, id string) error {
+	if err := uc.repo.Delete(ctx, id); err != nil {
+		return fmt.Errorf("erro ao deletar categoria: %w", err)
 	}
 	return nil
 }
 
-func (uc *CategoryProductUseCase) Create(category domain.CategoryProduct) (*domain.CategoryProduct, error) {
-	createdCategory, err := uc.repo.Create(category)
+func (uc *CategoryProductUseCase) Create(ctx context.Context, category domain.CategoryProduct) (*domain.CategoryProduct, error) {
+	createdCategory, err := uc.repo.Create(ctx, category)
 	if err != nil {
-		return nil, fmt.Errorf("erro ao criar categoria: %v", err)
+		return nil, fmt.Errorf("erro ao criar categoria: %w", err)
 	}
 	return createdCategory, nil
 }

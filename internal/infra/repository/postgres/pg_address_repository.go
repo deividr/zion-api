@@ -7,9 +7,24 @@ import (
 
 	"github.com/Masterminds/squirrel"
 	"github.com/deividr/zion-api/internal/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+const addressColumns = `
+	a.id,
+	a.old_id,
+	a.cep,
+	a.street,
+	a.number,
+	a.neighborhood,
+	a.city,
+	a.state,
+	a.aditional_details,
+	a.distance`
+
+const uniqueViolation = "23505"
 
 type PgAddressRepository struct {
 	db *pgxpool.Pool
@@ -23,93 +38,8 @@ func NewPgAddressRepository(db *pgxpool.Pool) *PgAddressRepository {
 	}
 }
 
-func (r *PgAddressRepository) FindAll(pagination domain.Pagination) ([]domain.Address, domain.Pagination, error) {
-	offset := pagination.Limit * (pagination.Page - 1)
-
-	baseQuery := r.qb
-
-	totalCountQuery, totalCountArgs, err := baseQuery.Select("count(*)").From("addresses").ToSql()
-	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("error on total query build: %v", err)
-	}
-
-	var totalCount int
-
-	err = r.db.QueryRow(context.Background(), totalCountQuery, totalCountArgs...).Scan(&totalCount)
-	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("error on search total addresses: %v", err)
-	}
-
-	query, args, err := baseQuery.
-		Select(
-			"id",
-			"cep",
-			"street",
-			"number",
-			"neighborhood",
-			"city",
-			"state",
-			"aditional_details",
-			"distance",
-		).
-		From("addresses").
-		Limit(uint64(pagination.Limit)).
-		Offset(uint64(offset)).
-		ToSql()
-	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("error on query build: %v", err)
-	}
-
-	rows, err := r.db.Query(context.Background(), query, args...)
-	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("error on search addresses: %v", err)
-	}
-	defer rows.Close()
-
-	var addresses []domain.Address
-
-	for rows.Next() {
-		var address domain.Address
-		err := rows.Scan(
-			&address.Id,
-			&address.Cep,
-			&address.Street,
-			&address.Number,
-			&address.Neighborhood,
-			&address.City,
-			&address.State,
-			&address.AditionalDetails,
-			&address.Distance,
-		)
-		if err != nil {
-			return nil, domain.Pagination{}, fmt.Errorf("error on read address informations: %v", err)
-		}
-		addresses = append(addresses, address)
-	}
-
-	// Update pagination with total count
-	pagination.Total = totalCount
-
-	return addresses, pagination, nil
-}
-
-func (r *PgAddressRepository) FindById(id string) (*domain.Address, error) {
-	var address domain.Address
-	err := r.db.QueryRow(context.Background(), `
-		SELECT
-			id,
-			old_id,
-			cep,
-			street,
-			number,
-			neighborhood,
-			city,
-			state,
-			aditional_details,
-			distance
-		FROM addresses
-		WHERE id = $1
-	`, id).Scan(
+func addressFields(address *domain.Address) []any {
+	return []any{
 		&address.Id,
 		&address.OldId,
 		&address.Cep,
@@ -120,91 +50,32 @@ func (r *PgAddressRepository) FindById(id string) (*domain.Address, error) {
 		&address.State,
 		&address.AditionalDetails,
 		&address.Distance,
-	)
+	}
+}
+
+func (r *PgAddressRepository) FindById(ctx context.Context, id string) (*domain.Address, error) {
+	var address domain.Address
+	err := r.db.QueryRow(ctx, `SELECT `+addressColumns+` FROM addresses a WHERE a.id = $1`, id).
+		Scan(addressFields(&address)...)
 	if err != nil {
-		return nil, fmt.Errorf("address not found: %v", err)
+		return nil, notFoundOr(err, "address not found")
 	}
 
 	return &address, nil
 }
 
-func (r *PgAddressRepository) FindBy(filters map[string]interface{}) ([]domain.Address, error) {
-	baseQuery := r.qb.Select(
-		"id",
-		"old_id",
-		"cep",
-		"street",
-		"number",
-		"neighborhood",
-		"city",
-		"state",
-		"aditional_details",
-		"distance",
-	).From("addresses")
-
-	for key, value := range filters {
-		baseQuery = baseQuery.Where(squirrel.Eq{key: value})
-	}
-
-	query, args, err := baseQuery.ToSql()
-	if err != nil {
-		return nil, fmt.Errorf("error building query: %w", err)
-	}
-
-	rows, err := r.db.Query(context.Background(), query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("error searching addresses: %w", err)
-	}
-	defer rows.Close()
-
-	var addresses []domain.Address
-
-	for rows.Next() {
-		var address domain.Address
-		err := rows.Scan(
-			&address.Id,
-			&address.OldId,
-			&address.Cep,
-			&address.Street,
-			&address.Number,
-			&address.Neighborhood,
-			&address.City,
-			&address.State,
-			&address.AditionalDetails,
-			&address.Distance,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("error reading address information: %w", err)
-		}
-		addresses = append(addresses, address)
-	}
-
-	return addresses, nil
-}
-
-func (r *PgAddressRepository) FindByCustomerId(customerId string) ([]domain.Address, error) {
+func (r *PgAddressRepository) FindByCustomerId(ctx context.Context, customerId string) ([]domain.Address, error) {
 	query := `
-		SELECT
-			a.id,
-			a.old_id,
-			a.cep,
-			a.street,
-			a.number,
-			a.neighborhood,
-			a.city,
-			a.state,
-			a.aditional_details,
-			a.distance,
-			ac.is_default
+		SELECT ` + addressColumns + `, ac.is_default
 		FROM addresses a
 		INNER JOIN address_customers ac ON a.id = ac.address_id
 		WHERE ac.customer_id = $1
 		ORDER BY ac.is_default DESC
 	`
 
-	rows, err := r.db.Query(context.Background(), query, customerId)
+	rows, err := r.db.Query(ctx, query, customerId)
 	if err != nil {
-		return nil, fmt.Errorf("error searching addresses by customer id: %w", err)
+		return nil, notFoundOr(err, "error searching addresses by customer id")
 	}
 	defer rows.Close()
 
@@ -212,48 +83,30 @@ func (r *PgAddressRepository) FindByCustomerId(customerId string) ([]domain.Addr
 
 	for rows.Next() {
 		var address domain.Address
-		err := rows.Scan(
-			&address.Id,
-			&address.OldId,
-			&address.Cep,
-			&address.Street,
-			&address.Number,
-			&address.Neighborhood,
-			&address.City,
-			&address.State,
-			&address.AditionalDetails,
-			&address.Distance,
-			&address.IsDefault,
-		)
-		if err != nil {
+		if err := rows.Scan(append(addressFields(&address), &address.IsDefault)...); err != nil {
 			return nil, fmt.Errorf("error reading address information: %w", err)
 		}
 		addresses = append(addresses, address)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, notFoundOr(err, "error iterating addresses")
+	}
+
 	return addresses, nil
 }
 
-func (r *PgAddressRepository) Update(address domain.Address) error {
-	// Get the current address to compare CEP and number
-	currentAddress, err := r.FindById(address.Id)
+func (r *PgAddressRepository) Update(ctx context.Context, address domain.Address) error {
+	currentAddress, err := r.FindById(ctx, address.Id)
 	if err != nil {
-		return fmt.Errorf("error fetching current address: %v", err)
+		return fmt.Errorf("error fetching current address: %w", err)
 	}
 
-	// Check if CEP or number has changed
-	cepChanged := currentAddress.Cep != address.Cep
-	numberChanged := (currentAddress.Number == nil && address.Number != nil) ||
-		(currentAddress.Number != nil && address.Number == nil) ||
-		(currentAddress.Number != nil && address.Number != nil && *currentAddress.Number != *address.Number)
-
-	// If CEP or number changed, we can't update because this address might be shared
-	// The update operation should only update non-identifying fields
-	if cepChanged || numberChanged {
+	// CEP and number identify an address that may be shared with other customers.
+	if !currentAddress.IsSameLocation(address.Cep, address.Number) {
 		return fmt.Errorf("cannot update CEP or number directly - these fields identify the address and it may be shared with other customers")
 	}
 
-	// Update only the non-identifying fields
 	updateBuilder, args, err := r.qb.
 		Update("addresses").
 		Set("street", address.Street).
@@ -264,129 +117,174 @@ func (r *PgAddressRepository) Update(address domain.Address) error {
 		Set("distance", address.Distance).
 		Where(squirrel.Eq{"id": address.Id}).ToSql()
 	if err != nil {
-		return fmt.Errorf("error building query to update address: %v", err)
+		return fmt.Errorf("error building query to update address: %w", err)
 	}
 
-	result, err := r.db.Query(context.Background(), updateBuilder, args...)
+	tag, err := r.db.Exec(ctx, updateBuilder, args...)
 	if err != nil {
-		return fmt.Errorf("error updating address: %v", err)
+		return fmt.Errorf("error updating address: %w", err)
 	}
-	defer result.Close()
 
-	return nil
+	return requireAffected(tag, "address not found")
 }
 
-func (r *PgAddressRepository) UpdateDefaultAddress(customerId string, addressId string) error {
-	// First, remove default flag from all customer addresses
-	_, err := r.db.Exec(context.Background(),
-		"UPDATE address_customers SET is_default = false WHERE customer_id = $1",
-		customerId,
-	)
-	if err != nil {
-		return fmt.Errorf("error removing previous default address: %v", err)
-	}
-
-	// Set the new default address
-	_, err = r.db.Exec(context.Background(),
-		"UPDATE address_customers SET is_default = true WHERE customer_id = $1 AND address_id = $2",
-		customerId,
-		addressId,
-	)
-	if err != nil {
-		return fmt.Errorf("error setting new default address: %v", err)
-	}
-
-	return nil
-}
-
-func (r *PgAddressRepository) Delete(customerId string, addressId string) error {
-	// Remove only the relationship in address_customers table, keeping the address in addresses table
-	result, err := r.db.Exec(context.Background(),
-		"DELETE FROM address_customers WHERE address_id = $1 AND customer_id = $2",
-		addressId, customerId)
-	if err != nil {
-		return fmt.Errorf("error deleting address relationship: %v", err)
-	}
-
-	rowsAffected := result.RowsAffected()
-	if rowsAffected == 0 {
-		return fmt.Errorf("address relationship not found")
-	}
-
-	return nil
-}
-
-func (r *PgAddressRepository) Create(customerId string, newAddress domain.NewAddress) (*domain.Address, error) {
-	var addressId string
-
-	// Check if an address with the same CEP and number already exists
-	checkQuery := `
-		SELECT id
-		FROM addresses
-		WHERE cep = $1 AND number = $2
-		LIMIT 1
-	`
-
-	err := r.db.QueryRow(context.Background(), checkQuery, newAddress.Cep, newAddress.Number).Scan(&addressId)
-	// If no existing address found, create a new one
-	if err != nil {
-		insertBuilder, args, errQB := r.qb.Insert("addresses").
-			Columns("cep", "street", "number", "neighborhood", "city", "state", "aditional_details", "distance").
-			Values(
-				&newAddress.Cep,
-				&newAddress.Street,
-				&newAddress.Number,
-				&newAddress.Neighborhood,
-				&newAddress.City,
-				&newAddress.State,
-				&newAddress.AditionalDetails,
-				&newAddress.Distance).
-			Suffix("RETURNING id").
-			ToSql()
-
-		if errQB != nil {
-			return nil, fmt.Errorf("error building query to create address: %v", errQB)
+func (r *PgAddressRepository) UpdateDefaultAddress(ctx context.Context, customerId string, addressId string) error {
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if err := clearDefaultAddress(ctx, tx, customerId); err != nil {
+			return err
 		}
 
-		errQuery := r.db.QueryRow(context.Background(), insertBuilder, args...).Scan(&addressId)
-		if errQuery != nil {
-			return nil, fmt.Errorf("error creating address: %v", errQuery)
-		}
-	}
-
-	// If the address is marked as default, remove default flag from other addresses
-	if newAddress.IsDefault != nil && *newAddress.IsDefault {
-		_, err := r.db.Exec(context.Background(),
-			"UPDATE address_customers SET is_default = false WHERE customer_id = $1",
+		tag, err := tx.Exec(ctx,
+			"UPDATE address_customers SET is_default = true WHERE customer_id = $1 AND address_id = $2",
 			customerId,
+			addressId,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("error removing previous default address: %v", err)
+			return fmt.Errorf("error setting new default address: %w", err)
+		}
+
+		return requireAffected(tag, "address relationship not found")
+	})
+}
+
+func (r *PgAddressRepository) Delete(ctx context.Context, customerId string, addressId string) error {
+	return deleteAddressRelationship(ctx, r.db, customerId, addressId)
+}
+
+func (r *PgAddressRepository) Create(ctx context.Context, customerId string, newAddress domain.NewAddress) (*domain.Address, error) {
+	var addressId string
+	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		var err error
+		addressId, err = r.linkAddress(ctx, tx, customerId, newAddress)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return r.findLinkedAddress(ctx, addressId, newAddress.IsDefault)
+}
+
+func (r *PgAddressRepository) Replace(ctx context.Context, customerId string, oldAddressId string, newAddress domain.NewAddress) (*domain.Address, error) {
+	var addressId string
+	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if err := deleteAddressRelationship(ctx, tx, customerId, oldAddressId); err != nil {
+			return err
+		}
+
+		var err error
+		addressId, err = r.linkAddress(ctx, tx, customerId, newAddress)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return r.findLinkedAddress(ctx, addressId, newAddress.IsDefault)
+}
+
+func (r *PgAddressRepository) findLinkedAddress(ctx context.Context, addressId string, isDefault *bool) (*domain.Address, error) {
+	address, err := r.FindById(ctx, addressId)
+	if err != nil {
+		return nil, fmt.Errorf("error fetching created address: %w", err)
+	}
+
+	address.IsDefault = isDefault
+
+	return address, nil
+}
+
+func (r *PgAddressRepository) linkAddress(ctx context.Context, tx pgx.Tx, customerId string, newAddress domain.NewAddress) (string, error) {
+	addressId, err := r.findOrCreateAddress(ctx, tx, newAddress)
+	if err != nil {
+		return "", err
+	}
+
+	isDefault := newAddress.IsDefault != nil && *newAddress.IsDefault
+	if isDefault {
+		if err := clearDefaultAddress(ctx, tx, customerId); err != nil {
+			return "", err
 		}
 	}
 
-	// Create the relationship between address and customer
-	_, err = r.db.Exec(context.Background(),
+	_, err = tx.Exec(ctx,
 		"INSERT INTO address_customers (address_id, customer_id, is_default) VALUES ($1, $2, $3)",
 		addressId,
 		customerId,
-		*newAddress.IsDefault,
+		isDefault,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return nil, domain.NewDuplicateAddressError(customerId, newAddress.Cep, fmt.Sprint(newAddress.Number))
+		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
+			number := ""
+			if newAddress.Number != nil {
+				number = *newAddress.Number
+			}
+			return "", domain.NewDuplicateAddressError(customerId, newAddress.Cep, number)
 		}
-		return nil, fmt.Errorf("error creating relationship between address and customer: %v", err)
+		return "", fmt.Errorf("error creating relationship between address and customer: %w", err)
 	}
 
-	// Fetch the created/existing address to return
-	createdAddress, err := r.FindById(addressId)
+	return addressId, nil
+}
+
+func (r *PgAddressRepository) findOrCreateAddress(ctx context.Context, tx pgx.Tx, newAddress domain.NewAddress) (string, error) {
+	var addressId string
+	err := tx.QueryRow(ctx, `
+		SELECT id
+		FROM addresses
+		WHERE cep = $1 AND number IS NOT DISTINCT FROM $2
+		LIMIT 1
+	`, newAddress.Cep, newAddress.Number).Scan(&addressId)
+	if err == nil {
+		return addressId, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("error searching existing address: %w", err)
+	}
+
+	insertBuilder, args, err := r.qb.Insert("addresses").
+		Columns("cep", "street", "number", "neighborhood", "city", "state", "aditional_details", "distance").
+		Values(
+			newAddress.Cep,
+			newAddress.Street,
+			newAddress.Number,
+			newAddress.Neighborhood,
+			newAddress.City,
+			newAddress.State,
+			newAddress.AditionalDetails,
+			newAddress.Distance).
+		Suffix("RETURNING id").
+		ToSql()
 	if err != nil {
-		return nil, fmt.Errorf("error fetching created address: %v", err)
+		return "", fmt.Errorf("error building query to create address: %w", err)
 	}
 
-	createdAddress.IsDefault = newAddress.IsDefault
+	if err := tx.QueryRow(ctx, insertBuilder, args...).Scan(&addressId); err != nil {
+		return "", fmt.Errorf("error creating address: %w", err)
+	}
 
-	return createdAddress, nil
+	return addressId, nil
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+func clearDefaultAddress(ctx context.Context, db execer, customerId string) error {
+	if _, err := db.Exec(ctx, "UPDATE address_customers SET is_default = false WHERE customer_id = $1", customerId); err != nil {
+		return fmt.Errorf("error removing previous default address: %w", err)
+	}
+	return nil
+}
+
+func deleteAddressRelationship(ctx context.Context, db execer, customerId string, addressId string) error {
+	tag, err := db.Exec(ctx,
+		"DELETE FROM address_customers WHERE address_id = $1 AND customer_id = $2",
+		addressId, customerId)
+	if err != nil {
+		return notFoundOr(err, "error deleting address relationship")
+	}
+
+	return requireAffected(tag, "address relationship not found")
 }

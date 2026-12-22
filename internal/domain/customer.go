@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 type NewCustomer struct {
 	Name      string    `json:"name"`
@@ -26,9 +29,9 @@ type FindAllCustomerFilters struct {
 }
 
 type CustomerRepository interface {
-	FindAll(Pagination, FindAllCustomerFilters) ([]Customer, Pagination, error)
-	FindById(id string) (*Customer, error)
-	Update(Customer) error
-	Delete(id string) error
-	Create(customer NewCustomer) (*Customer, error)
+	FindAll(ctx context.Context, pagination Pagination, filters FindAllCustomerFilters) ([]Customer, Pagination, error)
+	FindById(ctx context.Context, id string) (*Customer, error)
+	Update(ctx context.Context, customer Customer) error
+	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, customer NewCustomer) (*Customer, error)
 }

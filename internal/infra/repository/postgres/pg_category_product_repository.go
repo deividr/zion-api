@@ -21,26 +21,15 @@ func NewPgCategoryProductRepository(db *pgxpool.Pool) *PgCategoryProductReposito
 	}
 }
 
-func (r *PgCategoryProductRepository) FindAll() ([]domain.CategoryProduct, error) {
-	totalCountQuery, totalCountArgs, err := r.qb.Select("count(*)").From("category_products").ToSql()
-	if err != nil {
-		return nil, fmt.Errorf("erro ao construir query de total: %v", err)
-	}
-
-	var totalCount int
-	err = r.db.QueryRow(context.Background(), totalCountQuery, totalCountArgs...).Scan(&totalCount)
-	if err != nil {
-		return nil, fmt.Errorf("erro ao buscar total de categorias: %v", err)
-	}
-
+func (r *PgCategoryProductRepository) FindAll(ctx context.Context) ([]domain.CategoryProduct, error) {
 	query, args, err := r.qb.Select("id", "name", "description").From("category_products").ToSql()
 	if err != nil {
-		return nil, fmt.Errorf("erro ao construir query: %v", err)
+		return nil, fmt.Errorf("erro ao construir query: %w", err)
 	}
 
-	rows, err := r.db.Query(context.Background(), query, args...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("erro ao buscar categorias: %v", err)
+		return nil, fmt.Errorf("erro ao buscar categorias: %w", err)
 	}
 	defer rows.Close()
 
@@ -48,65 +37,64 @@ func (r *PgCategoryProductRepository) FindAll() ([]domain.CategoryProduct, error
 
 	for rows.Next() {
 		var category domain.CategoryProduct
-		err := rows.Scan(&category.Id, &category.Name, &category.Description)
-		if err != nil {
-			return nil, fmt.Errorf("erro ao ler categoria: %v", err)
+		if err := rows.Scan(&category.Id, &category.Name, &category.Description); err != nil {
+			return nil, fmt.Errorf("erro ao ler categoria: %w", err)
 		}
 		categories = append(categories, category)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("erro ao percorrer categorias: %w", err)
 	}
 
 	return categories, nil
 }
 
-func (r *PgCategoryProductRepository) FindById(id string) (*domain.CategoryProduct, error) {
+func (r *PgCategoryProductRepository) FindById(ctx context.Context, id string) (*domain.CategoryProduct, error) {
 	var category domain.CategoryProduct
-	err := r.db.QueryRow(context.Background(), `SELECT id, name, description FROM category_products WHERE id = $1`, id).Scan(
+	err := r.db.QueryRow(ctx, `SELECT id, name, description FROM category_products WHERE id = $1`, id).Scan(
 		&category.Id,
 		&category.Name,
 		&category.Description,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("categoria não encontrada: %v", err)
+		return nil, notFoundOr(err, "categoria não encontrada")
 	}
 	return &category, nil
 }
 
-func (r *PgCategoryProductRepository) Update(category domain.CategoryProduct) error {
+func (r *PgCategoryProductRepository) Update(ctx context.Context, category domain.CategoryProduct) error {
 	updateBuilder, args, err := r.qb.Update("category_products").Set("name", category.Name).Set("description", category.Description).Where(squirrel.Eq{"id": category.Id}).ToSql()
 	if err != nil {
-		return fmt.Errorf("erro ao construir query para atualizar a categoria: %v", err)
+		return fmt.Errorf("erro ao construir query para atualizar a categoria: %w", err)
 	}
-	result, err := r.db.Query(context.Background(), updateBuilder, args...)
+	tag, err := r.db.Exec(ctx, updateBuilder, args...)
 	if err != nil {
-		return fmt.Errorf("erro ao atualizar categoria: %v", err)
+		return notFoundOr(err, "erro ao atualizar categoria")
 	}
-	defer result.Close()
-	return nil
+	return requireAffected(tag, "categoria não encontrada")
 }
 
-func (r *PgCategoryProductRepository) Delete(id string) error {
-	result, err := r.db.Query(context.Background(), "DELETE FROM category_products WHERE id = $1", id)
+func (r *PgCategoryProductRepository) Delete(ctx context.Context, id string) error {
+	tag, err := r.db.Exec(ctx, "DELETE FROM category_products WHERE id = $1", id)
 	if err != nil {
-		return fmt.Errorf("erro ao deletar categoria: %v", err)
+		return notFoundOr(err, "erro ao deletar categoria")
 	}
-	defer result.Close()
-	return nil
+	return requireAffected(tag, "categoria não encontrada")
 }
 
-func (r *PgCategoryProductRepository) Create(category domain.CategoryProduct) (*domain.CategoryProduct, error) {
-	insertBuilder, args, errQB := r.qb.Insert("category_products").Columns("name", "description").Values(&category.Name, &category.Description).Suffix("RETURNING id").ToSql()
-	if errQB != nil {
-		return nil, fmt.Errorf("erro ao construir query para criar a categoria: %v", errQB)
+func (r *PgCategoryProductRepository) Create(ctx context.Context, category domain.CategoryProduct) (*domain.CategoryProduct, error) {
+	insertBuilder, args, err := r.qb.Insert("category_products").Columns("name", "description").Values(&category.Name, &category.Description).Suffix("RETURNING id").ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("erro ao construir query para criar a categoria: %w", err)
 	}
 	var id string
-	errQuery := r.db.QueryRow(context.Background(), insertBuilder, args...).Scan(&id)
-	if errQuery != nil {
-		return nil, fmt.Errorf("erro ao criar categoria: %v", errQuery)
+	if err := r.db.QueryRow(ctx, insertBuilder, args...).Scan(&id); err != nil {
+		return nil, fmt.Errorf("erro ao criar categoria: %w", err)
 	}
-	createdCategory := &domain.CategoryProduct{
+	return &domain.CategoryProduct{
 		Id:          id,
 		Name:        category.Name,
 		Description: category.Description,
-	}
-	return createdCategory, nil
+	}, nil
 }

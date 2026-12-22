@@ -32,7 +32,6 @@ func NewTigris(bucket, endpoint, publicURLBase, region, accessKey, secretKey str
 	})
 	presignClient := s3.NewPresignClient(s3Client)
 
-	// Se publicURLBase não foi fornecida, inferir do padrão do Tigris
 	if publicURLBase == "" {
 		publicURLBase = fmt.Sprintf("https://%s.t3.storage.dev", bucket)
 	}
@@ -45,8 +44,8 @@ func NewTigris(bucket, endpoint, publicURLBase, region, accessKey, secretKey str
 	}, nil
 }
 
-func (t *Tigris) GetPresignedURL(objectKey string) (*services.PresignedURLResponse, error) {
-	req, err := t.client.PresignPutObject(context.Background(), &s3.PutObjectInput{
+func (t *Tigris) GetPresignedURL(ctx context.Context, objectKey string) (*services.PresignedURLResponse, error) {
+	req, err := t.client.PresignPutObject(ctx, &s3.PutObjectInput{
 		Bucket: &t.bucket,
 		Key:    &objectKey,
 	}, func(po *s3.PresignOptions) {
@@ -56,12 +55,9 @@ func (t *Tigris) GetPresignedURL(objectKey string) (*services.PresignedURLRespon
 		return nil, fmt.Errorf("failed to generate presigned URL: %w", err)
 	}
 
-	// Construir a URL pública
-	publicURL := t.buildPublicURL(objectKey)
-
 	return &services.PresignedURLResponse{
 		SignedURL: req.URL,
-		PublicURL: publicURL,
+		PublicURL: t.buildPublicURL(objectKey),
 	}, nil
 }
 

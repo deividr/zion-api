@@ -10,6 +10,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var duplicateAddressResponse = gin.H{
+	"message": "This address is already registered for this customer",
+	"error":   "duplicate_address",
+}
+
 type AddressController struct {
 	addressUseCase *usecase.AddressUseCase
 	logger         *logger.Logger
@@ -23,11 +28,10 @@ func NewAddressController(addressUseCase *usecase.AddressUseCase) *AddressContro
 }
 
 func (c *AddressController) GetByCustomerId(ctx *gin.Context) {
-	customerId := ctx.Param("id")
-
-	addresses, err := c.addressUseCase.GetByCustomerId(customerId)
+	addresses, err := c.addressUseCase.GetByCustomerId(ctx.Request.Context(), ctx.Param("id"))
 	if err != nil {
-		ctx.IndentedJSON(http.StatusNotFound, gin.H{"message": "Addresses not found"})
+		c.logger.Error("Failed to fetch addresses", err)
+		ctx.IndentedJSON(errorStatus(err), gin.H{"message": "Failed to fetch addresses"})
 		return
 	}
 
@@ -45,10 +49,16 @@ func (c *AddressController) Update(ctx *gin.Context) {
 		return
 	}
 
-	updatedAddress, err := c.addressUseCase.Update(customerId, addressId, updateData)
+	updatedAddress, err := c.addressUseCase.Update(ctx.Request.Context(), customerId, addressId, updateData)
 	if err != nil {
+		var duplicateAddrErr *domain.DuplicateAddressError
+		if errors.As(err, &duplicateAddrErr) {
+			ctx.IndentedJSON(http.StatusConflict, duplicateAddressResponse)
+			return
+		}
+
 		c.logger.Error("Failed to update address", err)
-		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Failed to update address"})
+		ctx.IndentedJSON(errorStatus(err), gin.H{"message": "Failed to update address"})
 		return
 	}
 
@@ -59,10 +69,9 @@ func (c *AddressController) Delete(ctx *gin.Context) {
 	customerId := ctx.Param("id")
 	addressId := ctx.Param("addressId")
 
-	err := c.addressUseCase.Delete(customerId, addressId)
-	if err != nil {
+	if err := c.addressUseCase.Delete(ctx.Request.Context(), customerId, addressId); err != nil {
 		c.logger.Error("Failed to delete address", err)
-		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Failed to delete address"})
+		ctx.IndentedJSON(errorStatus(err), gin.H{"message": "Failed to delete address"})
 		return
 	}
 	ctx.IndentedJSON(http.StatusOK, gin.H{"message": "Address deleted successfully"})
@@ -78,14 +87,11 @@ func (c *AddressController) Create(ctx *gin.Context) {
 		return
 	}
 
-	createdAddress, err := c.addressUseCase.Create(customerId, newAddress)
+	createdAddress, err := c.addressUseCase.Create(ctx.Request.Context(), customerId, newAddress)
 	if err != nil {
 		var duplicateAddrErr *domain.DuplicateAddressError
 		if errors.As(err, &duplicateAddrErr) {
-			ctx.IndentedJSON(http.StatusConflict, gin.H{
-				"message": "This address is already registered for this customer",
-				"error":   "duplicate_address",
-			})
+			ctx.IndentedJSON(http.StatusConflict, duplicateAddressResponse)
 			return
 		}
 

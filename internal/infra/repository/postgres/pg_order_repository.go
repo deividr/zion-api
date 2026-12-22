@@ -28,7 +28,7 @@ func NewPgOrderRepository(db *pgxpool.Pool) *PgOrderRepository {
 	}
 }
 
-func (r *PgOrderRepository) FindAll(pagination domain.Pagination, filters domain.FindAllOrderFilters) ([]domain.Order, domain.Pagination, error) {
+func (r *PgOrderRepository) FindAll(ctx context.Context, pagination domain.Pagination, filters domain.FindAllOrderFilters) ([]domain.Order, domain.Pagination, error) {
 	offset := pagination.Limit * (pagination.Page - 1)
 
 	baseBuilder := r.qb.
@@ -54,9 +54,9 @@ func (r *PgOrderRepository) FindAll(pagination domain.Pagination, filters domain
 	}
 
 	var totalCount int
-	err = r.db.QueryRow(context.Background(), totalCountQuery, totalCountArgs...).Scan(&totalCount)
+	err = r.db.QueryRow(ctx, totalCountQuery, totalCountArgs...).Scan(&totalCount)
 	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("error fetching total number of orders: %v", err)
+		return nil, domain.Pagination{}, fmt.Errorf("error fetching total number of orders: %w", err)
 	}
 
 	customerQuery := `(
@@ -65,7 +65,7 @@ func (r *PgOrderRepository) FindAll(pagination domain.Pagination, filters domain
 				'id', c.id,
 				'name', c.name,
 				'phone', c.phone,
-				'phone2', c.phone,
+				'phone2', c.phone2,
 				'email', c.email,
 				'createdAt', to_char(c.created_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 			)
@@ -96,13 +96,12 @@ func (r *PgOrderRepository) FindAll(pagination domain.Pagination, filters domain
 		return nil, domain.Pagination{}, fmt.Errorf("error building fetch orders query: %w", err)
 	}
 
-	rows, err := r.db.Query(context.Background(), query, args...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("error fetching orders: %v", err)
+		return nil, domain.Pagination{}, fmt.Errorf("error fetching orders: %w", err)
 	}
 	defer rows.Close()
 
-	// Process rows
 	var orders []domain.Order
 	for rows.Next() {
 		var order domain.Order
@@ -139,12 +138,12 @@ func (r *PgOrderRepository) FindAll(pagination domain.Pagination, filters domain
 	return orders, pagination, nil
 }
 
-func (r *PgOrderRepository) FindById(id string) (*domain.Order, error) {
+func (r *PgOrderRepository) FindById(ctx context.Context, id string) (*domain.Order, error) {
 	var order domain.Order
 	var customerJSON, productsJSON string
 	var addressJSON *string
 
-	err := r.db.QueryRow(context.Background(), `
+	err := r.db.QueryRow(ctx, `
 		SELECT o.id,
 			   o.order_number,
 			   o.pickup_date,
@@ -225,33 +224,31 @@ func (r *PgOrderRepository) FindById(id string) (*domain.Order, error) {
 		&productsJSON,
 	)
 	if err != nil {
-		fmt.Println("Erro no scan do resultado", err)
-		return nil, fmt.Errorf("order not found: %v", err)
+		return nil, notFoundOr(err, "order not found")
 	}
 
 	if addressJSON != nil {
 		if err := json.Unmarshal([]byte(*addressJSON), &order.Address); err != nil {
-			return nil, fmt.Errorf("error parsing address JSON: %v", err)
+			return nil, fmt.Errorf("error parsing address JSON: %w", err)
 		}
 	}
 
 	if err := json.Unmarshal([]byte(customerJSON), &order.Customer); err != nil {
-		return nil, fmt.Errorf("error parsing customer JSON: %v", err)
+		return nil, fmt.Errorf("error parsing customer JSON: %w", err)
 	}
 
 	if err := json.Unmarshal([]byte(productsJSON), &order.Products); err != nil {
-		return nil, fmt.Errorf("error parsing products JSON: %v", err)
+		return nil, fmt.Errorf("error parsing products JSON: %w", err)
 	}
 
 	return &order, nil
 }
 
-func (r *PgOrderRepository) insertOrderProducts(tx pgx.Tx, orderID string, products []domain.OrderProduct) error {
+func (r *PgOrderRepository) insertOrderProducts(ctx context.Context, tx pgx.Tx, orderID string, products []domain.OrderProduct) error {
 	if len(products) == 0 {
 		return nil
 	}
 
-	// Insert new products and get their IDs
 	productsInsertBuilder := r.qb.Insert("order_products").
 		Columns("order_id", "product_id", "quantity", "unity_type", "price")
 
@@ -264,7 +261,7 @@ func (r *PgOrderRepository) insertOrderProducts(tx pgx.Tx, orderID string, produ
 		return fmt.Errorf("error building insert products query: %w", err)
 	}
 
-	rows, err := tx.Query(context.Background(), sql, args...)
+	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
 		return fmt.Errorf("error inserting products: %w", err)
 	}
@@ -287,7 +284,6 @@ func (r *PgOrderRepository) insertOrderProducts(tx pgx.Tx, orderID string, produ
 		return fmt.Errorf("mismatch count of inserted products, expected %d but got %d", len(products), len(insertedProductIDs))
 	}
 
-	// Bulk insert sub-products
 	subProductRows := [][]any{}
 	for i, p := range products {
 		if len(p.SubProducts) > 0 {
@@ -300,7 +296,7 @@ func (r *PgOrderRepository) insertOrderProducts(tx pgx.Tx, orderID string, produ
 
 	if len(subProductRows) > 0 {
 		_, err = tx.CopyFrom(
-			context.Background(),
+			ctx,
 			pgx.Identifier{"order_sub_products"},
 			[]string{"order_product_id", "product_id"},
 			pgx.CopyFromRows(subProductRows),
@@ -313,14 +309,13 @@ func (r *PgOrderRepository) insertOrderProducts(tx pgx.Tx, orderID string, produ
 	return nil
 }
 
-func (r *PgOrderRepository) Update(order domain.Order) error {
-	tx, err := r.db.Begin(context.Background())
+func (r *PgOrderRepository) Update(ctx context.Context, order domain.Order) error {
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("error starting transaction: %w", err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Update order details
 	var addressID *string
 	if order.Address != nil {
 		addressID = &order.Address.Id
@@ -333,7 +328,7 @@ func (r *PgOrderRepository) Update(order domain.Order) error {
 		Set("observations", order.Observations).
 		Set("is_picked_up", order.IsPickedUp).
 		Set("address_id", addressID).
-		Set("print_status", "pending").
+		Set("print_status", domain.PrintStatusPending).
 		Set("print_requested_at", squirrel.Expr("now()")).
 		Where(squirrel.Eq{"id": order.Id}).
 		Where(squirrel.Eq{"is_deleted": false}).ToSql()
@@ -341,51 +336,53 @@ func (r *PgOrderRepository) Update(order domain.Order) error {
 		return fmt.Errorf("error building query to update order: %w", err)
 	}
 
-	if _, err := tx.Exec(context.Background(), updateBuilder, args...); err != nil {
-		return fmt.Errorf("error updating order: %w", err)
+	tag, err := tx.Exec(ctx, updateBuilder, args...)
+	if err != nil {
+		return notFoundOr(err, "error updating order")
 	}
-
-	// Delete old products
-	if _, err := tx.Exec(context.Background(), "DELETE FROM order_products WHERE order_id = $1", order.Id); err != nil {
-		return fmt.Errorf("error deleting old order products: %w", err)
-	}
-
-	if err := r.insertOrderProducts(tx, order.Id, order.Products); err != nil {
+	if err := requireAffected(tag, "order not found"); err != nil {
 		return err
 	}
 
-	return tx.Commit(context.Background())
-}
-
-func (r *PgOrderRepository) Delete(id string) error {
-	result, err := r.db.Query(context.Background(), "UPDATE orders SET is_deleted = true WHERE id = $1", id)
-	if err != nil {
-		return fmt.Errorf("error deleting order: %v", err)
+	if _, err := tx.Exec(ctx, "DELETE FROM order_products WHERE order_id = $1", order.Id); err != nil {
+		return fmt.Errorf("error deleting old order products: %w", err)
 	}
-	defer result.Close()
-	return nil
+
+	if err := r.insertOrderProducts(ctx, tx, order.Id, order.Products); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
 }
 
-func (r *PgOrderRepository) Create(order domain.Order) (*domain.Order, error) {
-	tx, err := r.db.Begin(context.Background())
+func (r *PgOrderRepository) Delete(ctx context.Context, id string) error {
+	tag, err := r.db.Exec(ctx, "UPDATE orders SET is_deleted = true WHERE id = $1 AND is_deleted = false", id)
+	if err != nil {
+		return notFoundOr(err, "error deleting order")
+	}
+	return requireAffected(tag, "order not found")
+}
+
+func (r *PgOrderRepository) Create(ctx context.Context, order domain.Order) (*domain.Order, error) {
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("error starting transaction: %w", err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var addressID *string
 	if order.Address != nil {
 		addressID = &order.Address.Id
 	}
 
-	orderNumber, err := nextWeeklyOrderNumber(tx)
+	orderNumber, err := nextWeeklyOrderNumber(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
 
 	insertBuilder, args, errQB := r.qb.Insert("orders").
 		Columns("order_number", "pickup_date", "customer_id", "employee_id", "order_local", "observations", "is_picked_up", "address_id", "print_status", "print_requested_at").
-		Values(orderNumber, order.PickupDate, order.Customer.Id, order.Employee, order.OrderLocal, order.Observations, order.IsPickedUp, addressID, "pending", squirrel.Expr("now()")).
+		Values(orderNumber, order.PickupDate, order.Customer.Id, order.Employee, order.OrderLocal, order.Observations, order.IsPickedUp, addressID, domain.PrintStatusPending, squirrel.Expr("now()")).
 		Suffix("RETURNING id").
 		ToSql()
 
@@ -394,29 +391,29 @@ func (r *PgOrderRepository) Create(order domain.Order) (*domain.Order, error) {
 	}
 
 	var orderID string
-	if err := tx.QueryRow(context.Background(), insertBuilder, args...).Scan(&orderID); err != nil {
+	if err := tx.QueryRow(ctx, insertBuilder, args...).Scan(&orderID); err != nil {
 		return nil, fmt.Errorf("error creating order: %w", err)
 	}
 
-	if err := r.insertOrderProducts(tx, orderID, order.Products); err != nil {
+	if err := r.insertOrderProducts(ctx, tx, orderID, order.Products); err != nil {
 		return nil, err
 	}
 
-	if err := tx.Commit(context.Background()); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("error committing transaction: %w", err)
 	}
 
 	order.Id = orderID
 	order.Number = strconv.Itoa(orderNumber)
-	order.PrintStatus = "pending"
+	order.PrintStatus = domain.PrintStatusPending
 	return &order, nil
 }
 
 // nextWeeklyOrderNumber restarts at 500 every Monday in São Paulo; the upsert locks the week's
 // counter row, so concurrent orders never get the same number.
-func nextWeeklyOrderNumber(tx pgx.Tx) (int, error) {
+func nextWeeklyOrderNumber(ctx context.Context, tx pgx.Tx) (int, error) {
 	var number int
-	err := tx.QueryRow(context.Background(), `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO order_number_counters (week_start, last_number)
 		VALUES (date_trunc('week', now() AT TIME ZONE 'America/Sao_Paulo')::date, $1)
 		ON CONFLICT (week_start) DO UPDATE SET last_number = order_number_counters.last_number + 1
@@ -430,9 +427,9 @@ func nextWeeklyOrderNumber(tx pgx.Tx) (int, error) {
 
 // ClaimNextPrint hands the oldest pending order to one print station only; a claim older
 // than staleAfter is treated as abandoned (station closed mid-print) and handed out again.
-func (r *PgOrderRepository) ClaimNextPrint(staleAfter time.Duration) (*domain.Order, error) {
+func (r *PgOrderRepository) ClaimNextPrint(ctx context.Context, staleAfter time.Duration) (*domain.Order, error) {
 	var orderID string
-	err := r.db.QueryRow(context.Background(), `
+	err := r.db.QueryRow(ctx, `
 		UPDATE orders
 		SET print_status = 'printing', print_claimed_at = now()
 		WHERE id = (
@@ -453,13 +450,13 @@ func (r *PgOrderRepository) ClaimNextPrint(staleAfter time.Duration) (*domain.Or
 		return nil, fmt.Errorf("error claiming next print: %w", err)
 	}
 
-	return r.FindById(orderID)
+	return r.FindById(ctx, orderID)
 }
 
 // SetPrintResult only settles a claimed order: if the order was edited mid-print it is
 // pending again and must keep its new print request.
-func (r *PgOrderRepository) SetPrintResult(id string, success bool) error {
-	_, err := r.db.Exec(context.Background(), `
+func (r *PgOrderRepository) SetPrintResult(ctx context.Context, id string, success bool) error {
+	_, err := r.db.Exec(ctx, `
 		UPDATE orders
 		SET print_status = CASE WHEN $2 THEN 'printed' ELSE 'failed' END,
 		    printed_at = CASE WHEN $2 THEN now() ELSE printed_at END
@@ -471,17 +468,14 @@ func (r *PgOrderRepository) SetPrintResult(id string, success bool) error {
 	return nil
 }
 
-func (r *PgOrderRepository) RequestPrint(id string) error {
-	tag, err := r.db.Exec(context.Background(), `
+func (r *PgOrderRepository) RequestPrint(ctx context.Context, id string) error {
+	tag, err := r.db.Exec(ctx, `
 		UPDATE orders
 		SET print_status = 'pending', print_requested_at = now()
 		WHERE id = $1 AND is_deleted = false
 	`, id)
 	if err != nil {
-		return fmt.Errorf("error requesting print: %w", err)
+		return notFoundOr(err, "error requesting print")
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("order not found")
-	}
-	return nil
+	return requireAffected(tag, "order not found")
 }

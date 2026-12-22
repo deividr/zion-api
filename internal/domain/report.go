@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const ReportDateLayout = "2006-01-02"
+
 var ErrInvalidReportPeriod = errors.New("invalid report period")
 
 type ReportPeriod struct {

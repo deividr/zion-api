@@ -21,7 +21,7 @@ func NewPgCustomerRepository(db *pgxpool.Pool) *PgCustomerRepository {
 	}
 }
 
-func (r *PgCustomerRepository) FindAll(pagination domain.Pagination, filters domain.FindAllCustomerFilters) ([]domain.Customer, domain.Pagination, error) {
+func (r *PgCustomerRepository) FindAll(ctx context.Context, pagination domain.Pagination, filters domain.FindAllCustomerFilters) ([]domain.Customer, domain.Pagination, error) {
 	offset := pagination.Limit * (pagination.Page - 1)
 
 	baseQuery := r.qb.
@@ -58,14 +58,14 @@ func (r *PgCustomerRepository) FindAll(pagination domain.Pagination, filters dom
 
 	totalCountQuery, totalCountArgs, err := baseQuery.Select("count(*)").From("customers").ToSql()
 	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("erro ao construir query de total: %v", err)
+		return nil, domain.Pagination{}, fmt.Errorf("erro ao construir query de total: %w", err)
 	}
 
 	var totalCount int
 
-	err = r.db.QueryRow(context.Background(), totalCountQuery, totalCountArgs...).Scan(&totalCount)
+	err = r.db.QueryRow(ctx, totalCountQuery, totalCountArgs...).Scan(&totalCount)
 	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("erro ao buscar total de clientes: %v", err)
+		return nil, domain.Pagination{}, fmt.Errorf("erro ao buscar total de clientes: %w", err)
 	}
 
 	query, args, err := baseQuery.
@@ -75,12 +75,12 @@ func (r *PgCustomerRepository) FindAll(pagination domain.Pagination, filters dom
 		Offset(uint64(offset)).
 		ToSql()
 	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("erro ao construir query: %v", err)
+		return nil, domain.Pagination{}, fmt.Errorf("erro ao construir query: %w", err)
 	}
 
-	rows, err := r.db.Query(context.Background(), query, args...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("erro ao buscar clientes: %v", err)
+		return nil, domain.Pagination{}, fmt.Errorf("erro ao buscar clientes: %w", err)
 	}
 	defer rows.Close()
 
@@ -96,9 +96,13 @@ func (r *PgCustomerRepository) FindAll(pagination domain.Pagination, filters dom
 			&customer.Email,
 		)
 		if err != nil {
-			return nil, domain.Pagination{}, fmt.Errorf("erro ao ler cliente: %v", err)
+			return nil, domain.Pagination{}, fmt.Errorf("erro ao ler cliente: %w", err)
 		}
 		customers = append(customers, customer)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, domain.Pagination{}, fmt.Errorf("erro ao percorrer clientes: %w", err)
 	}
 
 	pagination.Total = totalCount
@@ -106,9 +110,9 @@ func (r *PgCustomerRepository) FindAll(pagination domain.Pagination, filters dom
 	return customers, pagination, nil
 }
 
-func (r *PgCustomerRepository) FindById(id string) (*domain.Customer, error) {
+func (r *PgCustomerRepository) FindById(ctx context.Context, id string) (*domain.Customer, error) {
 	var customer domain.Customer
-	err := r.db.QueryRow(context.Background(), `
+	err := r.db.QueryRow(ctx, `
 		SELECT id, name, phone, phone2, email
 		FROM customers
 		WHERE id = $1 AND is_deleted = false
@@ -120,72 +124,70 @@ func (r *PgCustomerRepository) FindById(id string) (*domain.Customer, error) {
 		&customer.Email,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("cliente não encontrado: %v", err)
+		return nil, notFoundOr(err, "cliente não encontrado")
 	}
 
 	return &customer, nil
 }
 
-func (r *PgCustomerRepository) Update(customer domain.Customer) error {
+func (r *PgCustomerRepository) Update(ctx context.Context, customer domain.Customer) error {
 	updateBuilder, args, err := r.qb.
 		Update("customers").Set("name", customer.Name).
 		Set("phone", customer.Phone).
-		Set("phone2", customer.Phone2).
+		Set("phone2", nilIfEmpty(customer.Phone2)).
 		Set("email", customer.Email).
 		Where(squirrel.Eq{"id": customer.Id}).
 		Where(squirrel.Eq{"is_deleted": false}).
 		ToSql()
 	if err != nil {
-		return fmt.Errorf("erro ao construir query para atualizar o cliente: %v", err)
+		return fmt.Errorf("erro ao construir query para atualizar o cliente: %w", err)
 	}
 
-	result, err := r.db.Query(context.Background(), updateBuilder, args...)
+	tag, err := r.db.Exec(ctx, updateBuilder, args...)
 	if err != nil {
-		return fmt.Errorf("erro ao atualizar cliente: %v", err)
+		return notFoundOr(err, "erro ao atualizar cliente")
 	}
-	defer result.Close()
 
-	return nil
+	return requireAffected(tag, "cliente não encontrado")
 }
 
-func (r *PgCustomerRepository) Delete(id string) error {
-	result, err := r.db.Query(context.Background(), "UPDATE customers SET is_deleted = true WHERE id = $1", id)
+func (r *PgCustomerRepository) Delete(ctx context.Context, id string) error {
+	tag, err := r.db.Exec(ctx, "UPDATE customers SET is_deleted = true WHERE id = $1 AND is_deleted = false", id)
 	if err != nil {
-		return fmt.Errorf("erro ao deletar cliente: %v", err)
+		return notFoundOr(err, "erro ao deletar cliente")
 	}
-	defer result.Close()
-	return nil
+	return requireAffected(tag, "cliente não encontrado")
 }
 
-func (r *PgCustomerRepository) Create(newCustomer domain.NewCustomer) (*domain.Customer, error) {
-	if newCustomer.Phone2 != nil && *newCustomer.Phone2 == "" {
-		newCustomer.Phone2 = nil
-	}
+func (r *PgCustomerRepository) Create(ctx context.Context, newCustomer domain.NewCustomer) (*domain.Customer, error) {
+	newCustomer.Phone2 = nilIfEmpty(newCustomer.Phone2)
 
-	insertBuilder, args, errQB := r.qb.Insert("customers").
+	insertBuilder, args, err := r.qb.Insert("customers").
 		Columns("name", "phone", "phone2", "email").
 		Values(&newCustomer.Name, &newCustomer.Phone, &newCustomer.Phone2, &newCustomer.Email).
 		Suffix("RETURNING id").
 		ToSql()
-
-	if errQB != nil {
-		return nil, fmt.Errorf("erro ao construir query para criar o cliente: %v", errQB)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao construir query para criar o cliente: %w", err)
 	}
 
 	var id string
-	errQuery := r.db.QueryRow(context.Background(), insertBuilder, args...).Scan(&id)
-
-	if errQuery != nil {
-		return nil, fmt.Errorf("erro ao criar cliente: %v", errQuery)
+	if err := r.db.QueryRow(ctx, insertBuilder, args...).Scan(&id); err != nil {
+		return nil, fmt.Errorf("erro ao criar cliente: %w", err)
 	}
 
-	createdCustomer := &domain.Customer{
+	return &domain.Customer{
 		Id:     id,
 		Name:   newCustomer.Name,
 		Phone:  newCustomer.Phone,
 		Phone2: newCustomer.Phone2,
 		Email:  newCustomer.Email,
-	}
+	}, nil
+}
 
-	return createdCustomer, nil
+func nilIfEmpty(value *string) *string {
+	if value != nil && *value == "" {
+		return nil
+	}
+	return value
 }

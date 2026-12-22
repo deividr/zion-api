@@ -1,6 +1,11 @@
 package domain
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrNotFound = errors.New("not found")
 
 type DuplicateAddressError struct {
 	CustomerID string

@@ -1,6 +1,18 @@
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
+
+type PrintStatus string
+
+const (
+	PrintStatusPending  PrintStatus = "pending"
+	PrintStatusPrinting PrintStatus = "printing"
+	PrintStatusPrinted  PrintStatus = "printed"
+	PrintStatusFailed   PrintStatus = "failed"
+)
 
 type Order struct {
 	Id           string         `json:"id"`
@@ -12,7 +24,7 @@ type Order struct {
 	OrderLocal   *string        `json:"orderLocal"`
 	Observations *string        `json:"observations"`
 	IsPickedUp   *bool          `json:"isPickedUp"`
-	PrintStatus  string         `json:"printStatus"`
+	PrintStatus  PrintStatus    `json:"printStatus"`
 	Products     []OrderProduct `json:"products"`
 	CreatedAt    time.Time      `json:"createdAt"`
 	UpdatedAt    *time.Time     `json:"updatedAt"`
@@ -47,12 +59,12 @@ type FindAllOrderFilters struct {
 }
 
 type OrderRepository interface {
-	FindAll(Pagination, FindAllOrderFilters) ([]Order, Pagination, error)
-	FindById(id string) (*Order, error)
-	Update(Order) error
-	Delete(id string) error
-	Create(order Order) (*Order, error)
-	ClaimNextPrint(staleAfter time.Duration) (*Order, error)
-	SetPrintResult(id string, success bool) error
-	RequestPrint(id string) error
+	FindAll(ctx context.Context, pagination Pagination, filters FindAllOrderFilters) ([]Order, Pagination, error)
+	FindById(ctx context.Context, id string) (*Order, error)
+	Update(ctx context.Context, order Order) error
+	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, order Order) (*Order, error)
+	ClaimNextPrint(ctx context.Context, staleAfter time.Duration) (*Order, error)
+	SetPrintResult(ctx context.Context, id string, success bool) error
+	RequestPrint(ctx context.Context, id string) error
 }

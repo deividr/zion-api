@@ -48,7 +48,7 @@ func setupReportTest(t *testing.T) *reportFixture {
 		t.Fatal(err)
 	}
 
-	for name, category := range map[string]string{"Rondelli": "Massas", "Frango": "Carnes", "Salpicão": "Saladas"} {
+	for name, category := range map[string]string{"Rondelli": "Massas", "Frango": "Carnes", "Salpicão": "Saladas", "ENTREGA DE 5KM": "Diversos"} {
 		var id string
 		if err := pool.QueryRow(ctx, `
 			INSERT INTO products (name, value, unity_type, category_id)
@@ -103,20 +103,22 @@ func (f *reportFixture) order(t *testing.T, pickupUTC string, delivery, deleted 
 
 func reportDate(t *testing.T, value string) time.Time {
 	t.Helper()
-	date, err := time.Parse("2006-01-02", value)
+	date, err := time.Parse(domain.ReportDateLayout, value)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return date
 }
 
-func TestSalesReportUsesTheStoreCalendarAndWeighsKilos(t *testing.T) {
+func TestSalesReportUsesTheStoreCalendarWeighsKilosAndLeavesOutDeliveryFees(t *testing.T) {
 	f := setupReportTest(t)
 
 	f.order(t, "2026-12-22T01:00:00Z", false, false,
 		reportLine{"Rondelli", "KG", 1500, 6400},
 		reportLine{"Frango", "UN", 2, 1500})
-	f.order(t, "2026-12-24T15:00:00Z", true, false, reportLine{"Salpicão", "KG", 250, 6100})
+	f.order(t, "2026-12-24T15:00:00Z", true, false,
+		reportLine{"Salpicão", "KG", 250, 6100},
+		reportLine{"ENTREGA DE 5KM", "UN", 1, 1200})
 	f.order(t, "2026-12-23T15:00:00Z", false, true, reportLine{"Frango", "UN", 10, 1500})
 	f.order(t, "2026-12-28T02:00:00Z", false, false, reportLine{"Frango", "UN", 1, 6500})
 	f.order(t, "2026-12-28T03:30:00Z", false, false, reportLine{"Frango", "UN", 1, 9900})
@@ -209,5 +211,42 @@ func TestSalesReportOfAnEmptyPeriodHasZeroedDays(t *testing.T) {
 	}
 	if len(products) != 0 {
 		t.Errorf("products = %+v, want none", products)
+	}
+}
+
+func TestSalesReportCountsAnOrderWithOnlyADeliveryFee(t *testing.T) {
+	f := setupReportTest(t)
+	f.order(t, "2026-12-21T15:00:00Z", true, false, reportLine{"ENTREGA DE 5KM", "UN", 1, 1200})
+
+	repo := NewPgReportRepository(f.pool)
+	ctx := context.Background()
+	day := domain.ReportPeriod{Start: reportDate(t, "2026-12-21"), End: reportDate(t, "2026-12-21")}
+
+	summary, err := repo.SalesSummary(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (domain.SalesSummary{Orders: 1, Deliveries: 1}); summary != want {
+		t.Errorf("summary = %+v, want %+v", summary, want)
+	}
+
+	days, err := repo.DailySales(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []domain.DailySales{{Date: "2026-12-21", Orders: 1}}; !reflect.DeepEqual(days, want) {
+		t.Errorf("days = %+v, want %+v", days, want)
+	}
+
+	products, err := repo.ProductSales(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	categories, err := repo.CategorySales(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(products) != 0 || len(categories) != 0 {
+		t.Errorf("products = %+v, categories = %+v, want none", products, categories)
 	}
 }

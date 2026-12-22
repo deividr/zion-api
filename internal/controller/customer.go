@@ -1,11 +1,8 @@
 package controller
 
 import (
-	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
-	"strconv"
 
 	"github.com/deividr/zion-api/internal/domain"
 	"github.com/deividr/zion-api/internal/infra/logger"
@@ -28,22 +25,15 @@ func NewCustomerController(customerUseCase *usecase.CustomerUseCase, addressUseC
 }
 
 func (c *CustomerController) GetAll(ctx *gin.Context) {
-	limit, err := strconv.Atoi(ctx.Query("limit"))
+	pagination, err := parsePagination(ctx.Query("limit"), ctx.Query("page"))
 	if err != nil {
-		c.logger.Warn("Invalid limit parameter")
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid limit params"})
-		return
-	}
-
-	page, err := strconv.Atoi(ctx.Query("page"))
-	if err != nil {
-		c.logger.Warn("Invalid page parameter")
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid limit page"})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
 	customers, pagination, err := c.customerUseCase.GetAll(
-		domain.Pagination{Limit: limit, Page: page},
+		ctx.Request.Context(),
+		pagination,
 		domain.FindAllCustomerFilters{Name: ctx.Query("name"), Phone: ctx.Query("phone"), Email: ctx.Query("email")},
 	)
 	if err != nil {
@@ -56,18 +46,21 @@ func (c *CustomerController) GetAll(ctx *gin.Context) {
 }
 
 func (c *CustomerController) GetById(ctx *gin.Context) {
-	id := ctx.Param("id")
-
-	customer, err := c.customerUseCase.GetById(id)
-	if err != nil {
+	customer, err := c.customerUseCase.GetById(ctx.Request.Context(), ctx.Param("id"))
+	if errors.Is(err, domain.ErrNotFound) {
 		ctx.IndentedJSON(http.StatusNotFound, gin.H{"message": "Customer not found"})
 		return
 	}
+	if err != nil {
+		c.logger.Error("Error fetching customer", err)
+		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Failed to fetch customer"})
+		return
+	}
 
-	addresses, err := c.addressUseCase.GetByCustomerId(customer.Id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		fmt.Println(err)
-		ctx.IndentedJSON(http.StatusNotFound, gin.H{"message": "Error to get address by customer id"})
+	addresses, err := c.addressUseCase.GetByCustomerId(ctx.Request.Context(), customer.Id)
+	if err != nil {
+		c.logger.Error("Error fetching customer addresses", err)
+		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Error to get address by customer id"})
 		return
 	}
 
@@ -81,11 +74,11 @@ func (c *CustomerController) Update(ctx *gin.Context) {
 		ctx.IndentedJSON(http.StatusBadRequest, gin.H{"message": "Invalid customer data"})
 		return
 	}
+	customer.Id = ctx.Param("id")
 
-	err := c.customerUseCase.Update(customer)
-	if err != nil {
+	if err := c.customerUseCase.Update(ctx.Request.Context(), customer); err != nil {
 		c.logger.Error("Failed to update customer", err)
-		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Failed to update customer"})
+		ctx.IndentedJSON(errorStatus(err), gin.H{"message": "Failed to update customer"})
 		return
 	}
 
@@ -93,11 +86,9 @@ func (c *CustomerController) Update(ctx *gin.Context) {
 }
 
 func (c *CustomerController) Delete(ctx *gin.Context) {
-	id := ctx.Param("id")
-	err := c.customerUseCase.Delete(id)
-	if err != nil {
+	if err := c.customerUseCase.Delete(ctx.Request.Context(), ctx.Param("id")); err != nil {
 		c.logger.Error("Failed to delete customer", err)
-		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Failed to delete customer"})
+		ctx.IndentedJSON(errorStatus(err), gin.H{"message": "Failed to delete customer"})
 		return
 	}
 	ctx.IndentedJSON(http.StatusOK, gin.H{"message": "Customer deleted successfully"})
@@ -111,7 +102,7 @@ func (c *CustomerController) Create(ctx *gin.Context) {
 		return
 	}
 
-	createdCustomer, err := c.customerUseCase.Create(newCustomer)
+	createdCustomer, err := c.customerUseCase.Create(ctx.Request.Context(), newCustomer)
 	if err != nil {
 		c.logger.Error("Failed to create customer", err)
 		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Failed to create customer"})

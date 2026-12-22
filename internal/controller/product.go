@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/deividr/zion-api/internal/domain"
@@ -22,7 +23,7 @@ func NewProductController(useCase *usecase.ProductUseCase) *ProductController {
 }
 
 func (c *ProductController) GetAll(ctx *gin.Context) {
-	products, err := c.useCase.GetAll(domain.FindAllProductFilters{Name: ctx.Query("name")})
+	products, err := c.useCase.GetAll(ctx.Request.Context(), domain.FindAllProductFilters{Name: ctx.Query("name")})
 	if err != nil {
 		c.logger.Error("Error fetching products", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Fetching products fatal failed"})
@@ -33,11 +34,14 @@ func (c *ProductController) GetAll(ctx *gin.Context) {
 }
 
 func (c *ProductController) GetById(ctx *gin.Context) {
-	id := ctx.Param("id")
-
-	product, err := c.useCase.GetById(id)
-	if err != nil {
+	product, err := c.useCase.GetById(ctx.Request.Context(), ctx.Param("id"))
+	if errors.Is(err, domain.ErrNotFound) {
 		ctx.IndentedJSON(http.StatusNotFound, gin.H{"message": "Product not found"})
+		return
+	}
+	if err != nil {
+		c.logger.Error("Error fetching product", err)
+		ctx.IndentedJSON(http.StatusInternalServerError, gin.H{"message": "Failed to fetch product"})
 		return
 	}
 
@@ -50,11 +54,11 @@ func (c *ProductController) Update(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"message": "Invalid product data"})
 		return
 	}
+	product.Id = ctx.Param("id")
 
-	err := c.useCase.Update(product)
-	if err != nil {
+	if err := c.useCase.Update(ctx.Request.Context(), product); err != nil {
 		c.logger.Error("Failed to update product", err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to update product"})
+		ctx.JSON(errorStatus(err), gin.H{"message": "Failed to update product"})
 		return
 	}
 
@@ -62,11 +66,9 @@ func (c *ProductController) Update(ctx *gin.Context) {
 }
 
 func (c *ProductController) Delete(ctx *gin.Context) {
-	id := ctx.Param("id")
-	err := c.useCase.Delete(id)
-	if err != nil {
+	if err := c.useCase.Delete(ctx.Request.Context(), ctx.Param("id")); err != nil {
 		c.logger.Error("Failed to delete product", err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to delete product"})
+		ctx.JSON(errorStatus(err), gin.H{"message": "Failed to delete product"})
 		return
 	}
 	ctx.IndentedJSON(http.StatusOK, gin.H{"message": "Product deleted successfully"})
@@ -79,7 +81,7 @@ func (c *ProductController) Create(ctx *gin.Context) {
 		return
 	}
 
-	createdProduct, err := c.useCase.Create(newProduct)
+	createdProduct, err := c.useCase.Create(ctx.Request.Context(), newProduct)
 	if err != nil {
 		c.logger.Error("Failed to create product", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to create product"})

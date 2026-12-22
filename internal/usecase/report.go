@@ -8,10 +8,7 @@ import (
 	"github.com/deividr/zion-api/internal/domain"
 )
 
-const (
-	reportDateLayout    = "2006-01-02"
-	maxReportPeriodDays = 366
-)
+const maxReportPeriodDays = 366
 
 type ReportUseCase struct {
 	repo domain.ReportRepository
@@ -53,8 +50,8 @@ func (uc *ReportUseCase) GetSalesReport(ctx context.Context, start, end string) 
 	}
 
 	return &domain.SalesReport{
-		Start:           period.Start.Format(reportDateLayout),
-		End:             period.End.Format(reportDateLayout),
+		Start:           period.Start.Format(domain.ReportDateLayout),
+		End:             period.End.Format(domain.ReportDateLayout),
 		Summary:         summary,
 		PreviousSummary: previousSummary,
 		Days:            days,
@@ -64,12 +61,12 @@ func (uc *ReportUseCase) GetSalesReport(ctx context.Context, start, end string) 
 }
 
 func parseReportPeriod(start, end string) (domain.ReportPeriod, error) {
-	startDate, err := time.Parse(reportDateLayout, start)
+	startDate, err := time.Parse(domain.ReportDateLayout, start)
 	if err != nil {
 		return domain.ReportPeriod{}, fmt.Errorf("%w: start must be YYYY-MM-DD", domain.ErrInvalidReportPeriod)
 	}
 
-	endDate, err := time.Parse(reportDateLayout, end)
+	endDate, err := time.Parse(domain.ReportDateLayout, end)
 	if err != nil {
 		return domain.ReportPeriod{}, fmt.Errorf("%w: end must be YYYY-MM-DD", domain.ErrInvalidReportPeriod)
 	}

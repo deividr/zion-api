@@ -3,28 +3,24 @@ package database
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func GetConnection() *pgxpool.Pool {
-	config, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+func GetConnection(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Unable to parse connection string: %v\n", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("unable to parse connection string: %w", err)
 	}
 
-	// Configurações do pool de conexões
 	config.MaxConns = 10
 	config.MaxConnLifetime = 0
 	config.MaxConnIdleTime = 0
 
-	dbpool, err := pgxpool.NewWithConfig(context.Background(), config)
+	dbpool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Unable to create connection pool: %v\n", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("unable to create connection pool: %w", err)
 	}
 
-	return dbpool
+	return dbpool, nil
 }

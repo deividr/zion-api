@@ -1,8 +1,8 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/deividr/zion-api/internal/domain"
@@ -24,15 +24,9 @@ func NewOrderController(useCase *usecase.OrderUseCase) *OrderController {
 }
 
 func (c *OrderController) GetAll(ctx *gin.Context) {
-	limit, err := strconv.Atoi(ctx.Query("limit"))
+	pagination, err := parsePagination(ctx.Query("limit"), ctx.Query("page"))
 	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid limit params"})
-		return
-	}
-
-	page, err := strconv.Atoi(ctx.Query("page"))
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid page params"})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -50,7 +44,7 @@ func (c *OrderController) GetAll(ctx *gin.Context) {
 		return
 	}
 
-	orders, pagination, err := c.useCase.GetAll(domain.Pagination{Limit: limit, Page: page}, domain.FindAllOrderFilters{Search: &search, PickupDateStart: pickupDateStart, PickupDateEnd: pickupDateEnd})
+	orders, pagination, err := c.useCase.GetAll(ctx.Request.Context(), pagination, domain.FindAllOrderFilters{Search: &search, PickupDateStart: pickupDateStart, PickupDateEnd: pickupDateEnd})
 	if err != nil {
 		c.logger.Error("Error fetching orders", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Fetching orders fatal failed"})
@@ -66,10 +60,11 @@ func (c *OrderController) Update(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"message": "Invalid order data"})
 		return
 	}
+	input.Id = ctx.Param("id")
 
-	if err := c.useCase.Update(input); err != nil {
+	if err := c.useCase.Update(ctx.Request.Context(), input); err != nil {
 		c.logger.Error("Failed to update order", err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to update order"})
+		ctx.JSON(errorStatus(err), gin.H{"message": "Failed to update order"})
 		return
 	}
 
@@ -77,11 +72,9 @@ func (c *OrderController) Update(ctx *gin.Context) {
 }
 
 func (c *OrderController) Delete(ctx *gin.Context) {
-	id := ctx.Param("id")
-	err := c.useCase.Delete(id)
-	if err != nil {
+	if err := c.useCase.Delete(ctx.Request.Context(), ctx.Param("id")); err != nil {
 		c.logger.Error("Failed to delete order", err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to delete order"})
+		ctx.JSON(errorStatus(err), gin.H{"message": "Failed to delete order"})
 		return
 	}
 	ctx.IndentedJSON(http.StatusOK, gin.H{"message": "Order deleted successfully"})
@@ -94,7 +87,7 @@ func (c *OrderController) Create(ctx *gin.Context) {
 		return
 	}
 
-	createdOrder, err := c.useCase.Create(input)
+	createdOrder, err := c.useCase.Create(ctx.Request.Context(), input)
 	if err != nil {
 		c.logger.Error("Failed to create order", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to create order"})
@@ -105,7 +98,7 @@ func (c *OrderController) Create(ctx *gin.Context) {
 }
 
 func (c *OrderController) ClaimNextPrint(ctx *gin.Context) {
-	order, err := c.useCase.ClaimNextPrint()
+	order, err := c.useCase.ClaimNextPrint(ctx.Request.Context())
 	if err != nil {
 		c.logger.Error("Failed to claim next print", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to claim next print"})
@@ -131,7 +124,7 @@ func (c *OrderController) SetPrintResult(ctx *gin.Context) {
 		return
 	}
 
-	if err := c.useCase.SetPrintResult(ctx.Param("id"), *input.Success); err != nil {
+	if err := c.useCase.SetPrintResult(ctx.Request.Context(), ctx.Param("id"), *input.Success); err != nil {
 		c.logger.Error("Failed to save print result", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to save print result"})
 		return
@@ -141,9 +134,14 @@ func (c *OrderController) SetPrintResult(ctx *gin.Context) {
 }
 
 func (c *OrderController) RequestPrint(ctx *gin.Context) {
-	if err := c.useCase.RequestPrint(ctx.Param("id")); err != nil {
-		c.logger.Error("Failed to request print", err)
+	err := c.useCase.RequestPrint(ctx.Request.Context(), ctx.Param("id"))
+	if errors.Is(err, domain.ErrNotFound) {
 		ctx.JSON(http.StatusNotFound, gin.H{"message": "Order not found"})
+		return
+	}
+	if err != nil {
+		c.logger.Error("Failed to request print", err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to request print"})
 		return
 	}
 

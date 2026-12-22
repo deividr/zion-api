@@ -8,8 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const reportDateLayout = "2006-01-02"
-
 // pickup_date is a timestamp without time zone holding UTC; report days follow the store's local calendar.
 const (
 	periodOrdersFilter = `
@@ -17,7 +15,9 @@ const (
 		AND o.pickup_date >= ($1::date::timestamp AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'UTC'
 		AND o.pickup_date < (($2::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'UTC'`
 	pickupLocalDate = `((o.pickup_date AT TIME ZONE 'UTC') AT TIME ZONE 'America/Sao_Paulo')::date`
-	lineSales       = `CASE WHEN op.unity_type = 'UN' THEN op.price * op.quantity ELSE op.price * op.quantity / 1000.0 END`
+	// Delivery fees are sold as products named "ENTREGA ..." and are not product sales.
+	notDeliveryFee = `op.product_id NOT IN (SELECT id FROM products WHERE upper(name) LIKE '%ENTREGA%')`
+	lineSales      = `CASE WHEN op.unity_type = 'UN' THEN op.price * op.quantity ELSE op.price * op.quantity / 1000.0 END`
 )
 
 type PgReportRepository struct {
@@ -29,7 +29,7 @@ func NewPgReportRepository(db *pgxpool.Pool) *PgReportRepository {
 }
 
 func periodArgs(period domain.ReportPeriod) []any {
-	return []any{period.Start.Format(reportDateLayout), period.End.Format(reportDateLayout)}
+	return []any{period.Start.Format(domain.ReportDateLayout), period.End.Format(domain.ReportDateLayout)}
 }
 
 func (r *PgReportRepository) SalesSummary(ctx context.Context, period domain.ReportPeriod) (domain.SalesSummary, error) {
@@ -43,6 +43,7 @@ func (r *PgReportRepository) SalesSummary(ctx context.Context, period domain.Rep
 				FROM order_products op
 				JOIN orders o ON o.id = op.order_id
 				WHERE ` + periodOrdersFilter + `
+				AND ` + notDeliveryFee + `
 			), 0)::bigint
 		FROM orders o
 		WHERE ` + periodOrdersFilter
@@ -68,7 +69,7 @@ func (r *PgReportRepository) DailySales(ctx context.Context, period domain.Repor
 				` + pickupLocalDate + ` AS day,
 				COALESCE(sum(` + lineSales + `), 0) AS sales
 			FROM orders o
-			LEFT JOIN order_products op ON op.order_id = o.id
+			LEFT JOIN order_products op ON op.order_id = o.id AND ` + notDeliveryFee + `
 			WHERE ` + periodOrdersFilter + `
 			GROUP BY o.id, day
 		)
@@ -114,6 +115,7 @@ func (r *PgReportRepository) ProductSales(ctx context.Context, period domain.Rep
 		JOIN products p ON p.id = op.product_id
 		LEFT JOIN category_products c ON c.id = p.category_id
 		WHERE ` + periodOrdersFilter + `
+		AND ` + notDeliveryFee + `
 		GROUP BY p.id, p.name, c.name, op.unity_type
 		ORDER BY sales DESC, p.name`
 
@@ -153,6 +155,7 @@ func (r *PgReportRepository) CategorySales(ctx context.Context, period domain.Re
 		JOIN products p ON p.id = op.product_id
 		LEFT JOIN category_products c ON c.id = p.category_id
 		WHERE ` + periodOrdersFilter + `
+		AND ` + notDeliveryFee + `
 		GROUP BY category
 		ORDER BY sales DESC, category`
 

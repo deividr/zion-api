@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/deividr/zion-api/internal/domain"
@@ -14,85 +15,28 @@ func NewAddressUseCase(repo domain.AddressRepository) *AddressUseCase {
 	return &AddressUseCase{repo: repo}
 }
 
-func (uc *AddressUseCase) GetAll(pagination domain.Pagination) ([]domain.Address, domain.Pagination, error) {
-	addresses, pagination, err := uc.repo.FindAll(pagination)
+func (uc *AddressUseCase) GetByCustomerId(ctx context.Context, customerId string) ([]domain.Address, error) {
+	addresses, err := uc.repo.FindByCustomerId(ctx, customerId)
 	if err != nil {
-		return nil, domain.Pagination{}, fmt.Errorf("error fetching addresses: %v", err)
-	}
-
-	return addresses, pagination, nil
-}
-
-func (uc *AddressUseCase) GetById(id string) (*domain.Address, error) {
-	address, err := uc.repo.FindById(id)
-	if err != nil {
-		return nil, fmt.Errorf("error fetching address by id: %v", err)
-	}
-	return address, nil
-}
-
-func (uc *AddressUseCase) GetBy(filters map[string]any) ([]domain.Address, error) {
-	address, err := uc.repo.FindBy(filters)
-	if err != nil {
-		return nil, fmt.Errorf("error fetching address by id: %v", err)
-	}
-	return address, nil
-}
-
-func (uc *AddressUseCase) GetByCustomerId(customerId string) ([]domain.Address, error) {
-	addresses, err := uc.repo.FindByCustomerId(customerId)
-	if err != nil {
-		return nil, fmt.Errorf("error fetching addresses by customer id: %v", err)
+		return nil, fmt.Errorf("error fetching addresses by customer id: %w", err)
 	}
 	return addresses, nil
 }
 
-func (uc *AddressUseCase) Update(customerId string, addressId string, updateData domain.NewAddress) (*domain.Address, error) {
-	// Verify if the address belongs to the customer
-	addresses, err := uc.repo.FindByCustomerId(customerId)
+func (uc *AddressUseCase) Update(ctx context.Context, customerId string, addressId string, updateData domain.NewAddress) (*domain.Address, error) {
+	currentAddress, err := uc.customerAddress(ctx, customerId, addressId)
 	if err != nil {
-		return nil, fmt.Errorf("error on verify customer addresses: %v", err)
+		return nil, err
 	}
 
-	// Validate if the address belongs to the customer
-	addressBelongsToCustomer := false
-	var currentAddress *domain.Address
-	for _, addr := range addresses {
-		if addr.Id == addressId {
-			addressBelongsToCustomer = true
-			currentAddress = &addr
-			break
-		}
-	}
-
-	if !addressBelongsToCustomer {
-		return nil, fmt.Errorf("address does not belong to this customer")
-	}
-
-	// Check if CEP or number has changed
-	cepChanged := currentAddress.Cep != updateData.Cep
-	numberChanged := (currentAddress.Number == nil && updateData.Number != nil) ||
-		(currentAddress.Number != nil && updateData.Number == nil) ||
-		(currentAddress.Number != nil && updateData.Number != nil && *currentAddress.Number != *updateData.Number)
-
-	// If CEP or number changed, we need to delete the old address association and create a new one
-	if cepChanged || numberChanged {
-		// Delete the old address association
-		err := uc.repo.Delete(customerId, addressId)
+	if !currentAddress.IsSameLocation(updateData.Cep, updateData.Number) {
+		newAddress, err := uc.repo.Replace(ctx, customerId, addressId, updateData)
 		if err != nil {
-			return nil, fmt.Errorf("error on delete old address: %v", err)
+			return nil, fmt.Errorf("error on replace address: %w", err)
 		}
-
-		// Create the new address association
-		newAddress, err := uc.repo.Create(customerId, updateData)
-		if err != nil {
-			return nil, fmt.Errorf("error on create new address: %v", err)
-		}
-
 		return newAddress, nil
 	}
 
-	// Update the address (only non-identifying fields)
 	addressToUpdate := domain.Address{
 		Id:               addressId,
 		Cep:              updateData.Cep,
@@ -106,23 +50,19 @@ func (uc *AddressUseCase) Update(customerId string, addressId string, updateData
 		IsDefault:        updateData.IsDefault,
 	}
 
-	err = uc.repo.Update(addressToUpdate)
-	if err != nil {
-		return nil, fmt.Errorf("error on update address informations: %v", err)
+	if err := uc.repo.Update(ctx, addressToUpdate); err != nil {
+		return nil, fmt.Errorf("error on update address informations: %w", err)
 	}
 
-	// If the address is marked as default, remove default flag from other addresses
 	if updateData.IsDefault != nil && *updateData.IsDefault {
-		err = uc.repo.UpdateDefaultAddress(customerId, addressId)
-		if err != nil {
-			return nil, fmt.Errorf("error on update default address: %v", err)
+		if err := uc.repo.UpdateDefaultAddress(ctx, customerId, addressId); err != nil {
+			return nil, fmt.Errorf("error on update default address: %w", err)
 		}
 	}
 
-	// Fetch and return the updated address
-	updatedAddress, err := uc.repo.FindById(addressId)
+	updatedAddress, err := uc.repo.FindById(ctx, addressId)
 	if err != nil {
-		return nil, fmt.Errorf("error fetching updated address: %v", err)
+		return nil, fmt.Errorf("error fetching updated address: %w", err)
 	}
 
 	updatedAddress.IsDefault = updateData.IsDefault
@@ -130,38 +70,38 @@ func (uc *AddressUseCase) Update(customerId string, addressId string, updateData
 	return updatedAddress, nil
 }
 
-func (uc *AddressUseCase) Delete(customerId string, addressId string) error {
-	// Verify if the address belongs to the customer
-	addresses, err := uc.repo.FindByCustomerId(customerId)
-	if err != nil {
-		return fmt.Errorf("error on verify customer addresses: %v", err)
+func (uc *AddressUseCase) Delete(ctx context.Context, customerId string, addressId string) error {
+	if _, err := uc.customerAddress(ctx, customerId, addressId); err != nil {
+		return err
 	}
 
-	// Validate if the address belongs to the customer
-	addressBelongsToCustomer := false
-	for _, addr := range addresses {
-		if addr.Id == addressId {
-			addressBelongsToCustomer = true
-			break
-		}
-	}
-
-	if !addressBelongsToCustomer {
-		return fmt.Errorf("address does not belong to this customer")
-	}
-
-	if err := uc.repo.Delete(customerId, addressId); err != nil {
-		return fmt.Errorf("error on delete address: %v", err)
+	if err := uc.repo.Delete(ctx, customerId, addressId); err != nil {
+		return fmt.Errorf("error on delete address: %w", err)
 	}
 
 	return nil
 }
 
-func (uc *AddressUseCase) Create(customerId string, newAddress domain.NewAddress) (*domain.Address, error) {
-	createdAddress, err := uc.repo.Create(customerId, newAddress)
+func (uc *AddressUseCase) Create(ctx context.Context, customerId string, newAddress domain.NewAddress) (*domain.Address, error) {
+	createdAddress, err := uc.repo.Create(ctx, customerId, newAddress)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("error on create address: %w", err)
 	}
 
 	return createdAddress, nil
+}
+
+func (uc *AddressUseCase) customerAddress(ctx context.Context, customerId string, addressId string) (*domain.Address, error) {
+	addresses, err := uc.repo.FindByCustomerId(ctx, customerId)
+	if err != nil {
+		return nil, fmt.Errorf("error on verify customer addresses: %w", err)
+	}
+
+	for _, address := range addresses {
+		if address.Id == addressId {
+			return &address, nil
+		}
+	}
+
+	return nil, fmt.Errorf("address does not belong to this customer: %w", domain.ErrNotFound)
 }

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -11,25 +14,45 @@ import (
 
 	"github.com/deividr/zion-api/internal/application/use-cases/upload"
 	"github.com/deividr/zion-api/internal/controller"
+	domainServices "github.com/deividr/zion-api/internal/domain/services"
 	"github.com/deividr/zion-api/internal/infra/database"
 	ordersControllers "github.com/deividr/zion-api/internal/infra/factory/controllers/orders"
 	"github.com/deividr/zion-api/internal/infra/factory/services"
+	"github.com/deividr/zion-api/internal/infra/logger"
 	"github.com/deividr/zion-api/internal/infra/repository/postgres"
 	"github.com/deividr/zion-api/internal/middleware"
 	"github.com/deividr/zion-api/internal/usecase"
 )
 
 func main() {
-	godotenv.Load()
+	log := logger.New()
 
-	// Setup database connection
-	dbPool := database.GetConnection()
+	if err := godotenv.Load(); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			log.Info("no .env file found, using the process environment")
+		} else {
+			log.Error("failed to load .env file", err)
+		}
+	}
+
+	dbPool, err := database.GetConnection(context.Background(), os.Getenv("DATABASE_URL"))
+	if err != nil {
+		log.Fatal("failed to connect to the database", err)
+	}
 	defer dbPool.Close()
 
-	// Setup router
+	authMiddleware, err := middleware.AuthMiddleware(os.Getenv("CLERK_PEM_PUBLIC_KEY"))
+	if err != nil {
+		log.Fatal("invalid CLERK_PEM_PUBLIC_KEY", err)
+	}
+
+	uploadRepo, err := services.NewTigrisUploadRepository()
+	if err != nil {
+		log.Fatal("failed to set up the upload storage", err)
+	}
+
 	r := gin.Default()
 
-	// CORS configuration
 	corsConfig := cors.Config{
 		AllowOrigins:     strings.Split(os.Getenv("ALLOWED_ORIGINS"), ","),
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
@@ -40,26 +63,24 @@ func main() {
 
 	r.Use(cors.New(corsConfig))
 
-	// Grupo de rotas protegidas
 	protected := r.Group("")
-	protected.Use(middleware.AuthMiddleware(os.Getenv("CLERK_PEM_PUBLIC_KEY")))
+	protected.Use(authMiddleware)
 
 	productRoutes(protected, dbPool)
 	customerRoutes(protected, dbPool)
 	categoryRoutes(protected, dbPool)
 	orderRoutes(protected, dbPool)
 	reportRoutes(protected, dbPool)
-	uploadRoutes(protected)
+	uploadRoutes(protected, uploadRepo)
 
-	r.Run(":8000")
+	if err := r.Run(":8000"); err != nil {
+		log.Fatal("server stopped", err)
+	}
 }
 
 func productRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
-	// Setup repositories
 	productRepo := postgres.NewPgProductRepository(pool)
-	// Setup use cases
 	productUseCase := usecase.NewProductUseCase(productRepo)
-	// Setup controllers
 	productController := controller.NewProductController(productUseCase)
 	router.GET("/products", productController.GetAll)
 	router.GET("/products/:id", productController.GetById)
@@ -68,32 +89,20 @@ func productRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
 	router.POST("/products", productController.Create)
 }
 
-func uploadRoutes(router *gin.RouterGroup) {
-	// Setup repositories
-	uploadRepo, err := services.NewTigrisUploadRepository()
-	if err != nil {
-		panic(err)
-	}
-
-	// Setup use cases
+func uploadRoutes(router *gin.RouterGroup, uploadRepo domainServices.UploadRepository) {
 	uploadUseCase := upload.NewUploadUseCase(uploadRepo)
-
-	// Setup controllers
 	uploadController := controller.NewUploadController(uploadUseCase)
 
 	router.GET("/pre-signed-url", uploadController.GetPresignedURL)
 }
 
 func customerRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
-	// Setup repositories
 	customerRepo := postgres.NewPgCustomerRepository(pool)
 	addressRepo := postgres.NewPgAddressRepository(pool)
 
-	// Setup use cases
 	customerUseCase := usecase.NewCustomerUseCase(customerRepo)
 	addressUseCase := usecase.NewAddressUseCase(addressRepo)
 
-	// Setup controllers
 	customerController := controller.NewCustomerController(customerUseCase, addressUseCase)
 	addressController := controller.NewAddressController(addressUseCase)
 
@@ -110,31 +119,26 @@ func customerRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
 }
 
 func categoryRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
-	// Setup repositories
 	categoryRepo := postgres.NewPgCategoryProductRepository(pool)
 
-	// Setup use cases
 	categoryUseCase := usecase.NewCategoryProductUseCase(categoryRepo)
 
-	// Setup controllers
 	categoryController := controller.NewCategoryProductController(categoryUseCase)
 
 	router.GET("/categories", categoryController.GetAll)
 	router.GET("/categories/:id", categoryController.GetById)
 	router.PUT("/categories/:id", categoryController.Update)
 	router.DELETE("/categories/:id", categoryController.Delete)
+	router.POST("/categories", categoryController.Create)
 }
 
 func orderRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
-	// Setup repositories
 	orderRepo := postgres.NewPgOrderRepository(pool)
 	addressRepo := postgres.NewPgAddressRepository(pool)
 	customerRepo := postgres.NewPgCustomerRepository(pool)
 
-	// Setup use cases
 	orderUseCase := usecase.NewOrderUseCase(orderRepo, addressRepo, customerRepo)
 
-	// Setup controllers
 	orderController := controller.NewOrderController(orderUseCase)
 
 	orderByIdController := ordersControllers.GetOrderByIdControllerFactory(pool)

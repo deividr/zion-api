@@ -1,5 +1,7 @@
 package domain
 
+import "context"
+
 type NewProduct struct {
 	Name            string  `json:"name"`
 	Value           uint32  `json:"value"`
@@ -26,9 +28,9 @@ type FindAllProductFilters struct {
 }
 
 type ProductRepository interface {
-	FindAll(FindAllProductFilters) ([]Product, error)
-	FindById(id string) (*Product, error)
-	Update(Product) error
-	Delete(id string) error
-	Create(product NewProduct) (*Product, error)
+	FindAll(ctx context.Context, filters FindAllProductFilters) ([]Product, error)
+	FindById(ctx context.Context, id string) (*Product, error)
+	Update(ctx context.Context, product Product) error
+	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, product NewProduct) (*Product, error)
 }

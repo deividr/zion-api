@@ -38,17 +38,25 @@ func setupPrintQueueTest(t *testing.T) (*PgOrderRepository, *pgxpool.Pool, strin
 	return NewPgOrderRepository(pool), pool, customerID
 }
 
-func createTestOrder(t *testing.T, repo *PgOrderRepository, customerID string) string {
-	t.Helper()
-	order, err := repo.Create(domain.Order{
+func newTestOrder(repo *PgOrderRepository, customerID string) (string, error) {
+	order, err := repo.Create(context.Background(), domain.Order{
 		PickupDate: time.Now(),
 		Customer:   domain.Customer{Id: customerID},
 		Employee:   "test",
 	})
 	if err != nil {
+		return "", err
+	}
+	return order.Id, nil
+}
+
+func createTestOrder(t *testing.T, repo *PgOrderRepository, customerID string) string {
+	t.Helper()
+	id, err := newTestOrder(repo, customerID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return order.Id
+	return id
 }
 
 func printStatus(t *testing.T, pool *pgxpool.Pool, id string) string {
@@ -76,7 +84,7 @@ func TestClaimNextPrintHandsEachOrderOutOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for {
-				order, err := repo.ClaimNextPrint(2 * time.Minute)
+				order, err := repo.ClaimNextPrint(context.Background(), 2*time.Minute)
 				if err != nil {
 					t.Error(err)
 					return
@@ -106,26 +114,26 @@ func TestPrintLifecycle(t *testing.T) {
 	repo, pool, customerID := setupPrintQueueTest(t)
 	id := createTestOrder(t, repo, customerID)
 
-	order, err := repo.ClaimNextPrint(2 * time.Minute)
+	order, err := repo.ClaimNextPrint(context.Background(), 2*time.Minute)
 	if err != nil || order == nil || order.Id != id {
 		t.Fatalf("expected to claim %s, got %v (err %v)", id, order, err)
 	}
-	if order.PrintStatus != "printing" {
+	if order.PrintStatus != domain.PrintStatusPrinting {
 		t.Errorf("claimed order status = %q, want printing", order.PrintStatus)
 	}
 
-	if err := repo.SetPrintResult(id, true); err != nil {
+	if err := repo.SetPrintResult(context.Background(), id, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := printStatus(t, pool, id); got != "printed" {
 		t.Errorf("status after success = %q, want printed", got)
 	}
 
-	if next, _ := repo.ClaimNextPrint(2 * time.Minute); next != nil {
+	if next, _ := repo.ClaimNextPrint(context.Background(), 2*time.Minute); next != nil {
 		t.Errorf("printed order was claimed again")
 	}
 
-	if err := repo.RequestPrint(id); err != nil {
+	if err := repo.RequestPrint(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	if got := printStatus(t, pool, id); got != "pending" {
@@ -137,16 +145,16 @@ func TestFailedPrintIsNotRetried(t *testing.T) {
 	repo, pool, customerID := setupPrintQueueTest(t)
 	id := createTestOrder(t, repo, customerID)
 
-	if _, err := repo.ClaimNextPrint(2 * time.Minute); err != nil {
+	if _, err := repo.ClaimNextPrint(context.Background(), 2*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.SetPrintResult(id, false); err != nil {
+	if err := repo.SetPrintResult(context.Background(), id, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := printStatus(t, pool, id); got != "failed" {
 		t.Errorf("status after failure = %q, want failed", got)
 	}
-	if next, _ := repo.ClaimNextPrint(2 * time.Minute); next != nil {
+	if next, _ := repo.ClaimNextPrint(context.Background(), 2*time.Minute); next != nil {
 		t.Errorf("failed order was claimed again")
 	}
 }
@@ -155,13 +163,13 @@ func TestEditDuringPrintKeepsNewRequest(t *testing.T) {
 	repo, pool, customerID := setupPrintQueueTest(t)
 	id := createTestOrder(t, repo, customerID)
 
-	if _, err := repo.ClaimNextPrint(2 * time.Minute); err != nil {
+	if _, err := repo.ClaimNextPrint(context.Background(), 2*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Update(domain.Order{Id: id, PickupDate: time.Now()}); err != nil {
+	if err := repo.Update(context.Background(), domain.Order{Id: id, PickupDate: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.SetPrintResult(id, true); err != nil {
+	if err := repo.SetPrintResult(context.Background(), id, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := printStatus(t, pool, id); got != "pending" {
@@ -173,10 +181,10 @@ func TestAbandonedClaimIsHandedOutAgain(t *testing.T) {
 	repo, pool, customerID := setupPrintQueueTest(t)
 	id := createTestOrder(t, repo, customerID)
 
-	if _, err := repo.ClaimNextPrint(2 * time.Minute); err != nil {
+	if _, err := repo.ClaimNextPrint(context.Background(), 2*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if next, _ := repo.ClaimNextPrint(2 * time.Minute); next != nil {
+	if next, _ := repo.ClaimNextPrint(context.Background(), 2*time.Minute); next != nil {
 		t.Fatalf("fresh claim was handed out again")
 	}
 
@@ -184,7 +192,7 @@ func TestAbandonedClaimIsHandedOutAgain(t *testing.T) {
 		"UPDATE orders SET print_claimed_at = now() - interval '3 minutes' WHERE id = $1", id); err != nil {
 		t.Fatal(err)
 	}
-	next, err := repo.ClaimNextPrint(2 * time.Minute)
+	next, err := repo.ClaimNextPrint(context.Background(), 2*time.Minute)
 	if err != nil || next == nil || next.Id != id {
 		t.Fatalf("expected abandoned claim %s to be handed out again, got %v (err %v)", id, next, err)
 	}

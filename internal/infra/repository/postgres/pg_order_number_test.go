@@ -22,8 +22,12 @@ func TestOrderNumbersStartAt500AndNeverRepeatWithinTheWeek(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			id := createTestOrder(t, repo, customerID)
-			order, err := repo.FindById(id)
+			id, err := newTestOrder(repo, customerID)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			order, err := repo.FindById(context.Background(), id)
 			if err != nil {
 				t.Error(err)
 				return
@@ -54,7 +58,7 @@ func TestOrderNumberRestartsInANewWeek(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	order, err := repo.FindById(createTestOrder(t, repo, customerID))
+	order, err := repo.FindById(context.Background(), createTestOrder(t, repo, customerID))
 	if err != nil {
 		t.Fatal(err)
 	}

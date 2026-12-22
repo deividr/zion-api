@@ -1,5 +1,7 @@
 package domain
 
+import "context"
+
 type NewAddress struct {
 	Cep              string  `json:"cep"`
 	Street           *string `json:"street"`
@@ -26,13 +28,22 @@ type Address struct {
 	IsDefault        *bool   `json:"isDefault"`
 }
 
+func (a Address) IsSameLocation(cep string, number *string) bool {
+	if a.Cep != cep {
+		return false
+	}
+	if a.Number == nil || number == nil {
+		return a.Number == nil && number == nil
+	}
+	return *a.Number == *number
+}
+
 type AddressRepository interface {
-	FindAll(Pagination) ([]Address, Pagination, error)
-	FindById(id string) (*Address, error)
-	FindBy(filters map[string]any) ([]Address, error)
-	FindByCustomerId(customerId string) ([]Address, error)
-	Update(Address) error
-	UpdateDefaultAddress(customerId string, addressId string) error
-	Delete(customerId string, addressId string) error
-	Create(customerId string, product NewAddress) (*Address, error)
+	FindById(ctx context.Context, id string) (*Address, error)
+	FindByCustomerId(ctx context.Context, customerId string) ([]Address, error)
+	Update(ctx context.Context, address Address) error
+	UpdateDefaultAddress(ctx context.Context, customerId string, addressId string) error
+	Delete(ctx context.Context, customerId string, addressId string) error
+	Create(ctx context.Context, customerId string, newAddress NewAddress) (*Address, error)
+	Replace(ctx context.Context, customerId string, oldAddressId string, newAddress NewAddress) (*Address, error)
 }

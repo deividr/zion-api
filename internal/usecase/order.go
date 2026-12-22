@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -42,24 +43,16 @@ func NewOrderUseCase(repo domain.OrderRepository, addressRepo domain.AddressRepo
 	return &OrderUseCase{repo: repo, addressRepo: addressRepo, customerRepo: customerRepo}
 }
 
-func (uc *OrderUseCase) GetAll(pagination domain.Pagination, filters domain.FindAllOrderFilters) ([]domain.Order, domain.Pagination, error) {
-	orders, pagination, err := uc.repo.FindAll(pagination, filters)
+func (uc *OrderUseCase) GetAll(ctx context.Context, pagination domain.Pagination, filters domain.FindAllOrderFilters) ([]domain.Order, domain.Pagination, error) {
+	orders, pagination, err := uc.repo.FindAll(ctx, pagination, filters)
 	if err != nil {
-		return []domain.Order{}, domain.Pagination{}, fmt.Errorf("error fetching orders: %v", err)
+		return []domain.Order{}, domain.Pagination{}, fmt.Errorf("error fetching orders: %w", err)
 	}
 
 	return orders, pagination, nil
 }
 
-func (uc *OrderUseCase) GetById(id string) (*domain.Order, error) {
-	order, err := uc.repo.FindById(id)
-	if err != nil {
-		return nil, fmt.Errorf("error fetching order by id: %v", err)
-	}
-	return order, nil
-}
-
-func (uc *OrderUseCase) Update(input UpdateOrderInput) error {
+func (uc *OrderUseCase) Update(ctx context.Context, input UpdateOrderInput) error {
 	order := domain.Order{
 		Id:           input.Id,
 		PickupDate:   input.PickupDate,
@@ -71,30 +64,30 @@ func (uc *OrderUseCase) Update(input UpdateOrderInput) error {
 	}
 
 	if input.AddressId != nil {
-		address, err := uc.addressRepo.FindById(*input.AddressId)
+		address, err := uc.addressRepo.FindById(ctx, *input.AddressId)
 		if err != nil {
-			return fmt.Errorf("address not found: %v", err)
+			return fmt.Errorf("address not found: %w", err)
 		}
 		order.SetAddress(address)
 	}
 
-	if err := uc.repo.Update(order); err != nil {
-		return fmt.Errorf("error updating order: %v", err)
+	if err := uc.repo.Update(ctx, order); err != nil {
+		return fmt.Errorf("error updating order: %w", err)
 	}
 	return nil
 }
 
-func (uc *OrderUseCase) Delete(id string) error {
-	if err := uc.repo.Delete(id); err != nil {
-		return fmt.Errorf("error deleting order: %v", err)
+func (uc *OrderUseCase) Delete(ctx context.Context, id string) error {
+	if err := uc.repo.Delete(ctx, id); err != nil {
+		return fmt.Errorf("error deleting order: %w", err)
 	}
 	return nil
 }
 
-func (uc *OrderUseCase) Create(input CreateOrderInput) (*domain.Order, error) {
-	customer, err := uc.customerRepo.FindById(input.CustomerId)
+func (uc *OrderUseCase) Create(ctx context.Context, input CreateOrderInput) (*domain.Order, error) {
+	customer, err := uc.customerRepo.FindById(ctx, input.CustomerId)
 	if err != nil {
-		return nil, fmt.Errorf("customer not found: %v", err)
+		return nil, fmt.Errorf("customer not found: %w", err)
 	}
 
 	order := domain.Order{
@@ -108,39 +101,39 @@ func (uc *OrderUseCase) Create(input CreateOrderInput) (*domain.Order, error) {
 	}
 
 	if input.AddressId != nil {
-		address, err := uc.addressRepo.FindById(*input.AddressId)
+		address, err := uc.addressRepo.FindById(ctx, *input.AddressId)
 		if err != nil {
-			return nil, fmt.Errorf("address not found: %v", err)
+			return nil, fmt.Errorf("address not found: %w", err)
 		}
 		order.SetAddress(address)
 	}
 
-	createdOrder, err := uc.repo.Create(order)
+	createdOrder, err := uc.repo.Create(ctx, order)
 	if err != nil {
-		return nil, fmt.Errorf("error creating order: %v", err)
+		return nil, fmt.Errorf("error creating order: %w", err)
 	}
 
 	return createdOrder, nil
 }
 
-func (uc *OrderUseCase) ClaimNextPrint() (*domain.Order, error) {
-	order, err := uc.repo.ClaimNextPrint(printClaimTimeout)
+func (uc *OrderUseCase) ClaimNextPrint(ctx context.Context) (*domain.Order, error) {
+	order, err := uc.repo.ClaimNextPrint(ctx, printClaimTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("error claiming next print: %v", err)
+		return nil, fmt.Errorf("error claiming next print: %w", err)
 	}
 	return order, nil
 }
 
-func (uc *OrderUseCase) SetPrintResult(id string, success bool) error {
-	if err := uc.repo.SetPrintResult(id, success); err != nil {
-		return fmt.Errorf("error saving print result: %v", err)
+func (uc *OrderUseCase) SetPrintResult(ctx context.Context, id string, success bool) error {
+	if err := uc.repo.SetPrintResult(ctx, id, success); err != nil {
+		return fmt.Errorf("error saving print result: %w", err)
 	}
 	return nil
 }
 
-func (uc *OrderUseCase) RequestPrint(id string) error {
-	if err := uc.repo.RequestPrint(id); err != nil {
-		return fmt.Errorf("error requesting print: %v", err)
+func (uc *OrderUseCase) RequestPrint(ctx context.Context, id string) error {
+	if err := uc.repo.RequestPrint(ctx, id); err != nil {
+		return fmt.Errorf("error requesting print: %w", err)
 	}
 	return nil
 }
