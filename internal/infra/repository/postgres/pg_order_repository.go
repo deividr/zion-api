@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Masterminds/squirrel"
@@ -28,6 +29,11 @@ func NewPgOrderRepository(db *pgxpool.Pool) *PgOrderRepository {
 	}
 }
 
+func parseOrderNumber(search string) (int64, bool) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(strings.TrimSpace(search), "#"), 10, 32)
+	return number, err == nil
+}
+
 func (r *PgOrderRepository) FindAll(ctx context.Context, pagination domain.Pagination, filters domain.FindAllOrderFilters) ([]domain.Order, domain.Pagination, error) {
 	offset := pagination.Limit * (pagination.Page - 1)
 
@@ -37,13 +43,17 @@ func (r *PgOrderRepository) FindAll(ctx context.Context, pagination domain.Pagin
 		Where(squirrel.Eq{"o.is_deleted": false}).
 		Where(squirrel.Expr("o.pickup_date BETWEEN ? AND ?", filters.PickupDateStart, filters.PickupDateEnd))
 
+	var searchedNumber *int64
 	if filters.Search != nil {
-		baseBuilder = baseBuilder.
-			Join("customers c ON c.id = o.customer_id").
-			Where(squirrel.Or{
-				squirrel.ILike{"c.name": fmt.Sprintf("%%%s%%", *filters.Search)},
-				squirrel.ILike{"c.phone": fmt.Sprintf("%%%s%%", *filters.Search)},
-			})
+		matches := squirrel.Or{
+			squirrel.ILike{"c.name": fmt.Sprintf("%%%s%%", *filters.Search)},
+			squirrel.ILike{"c.phone": fmt.Sprintf("%%%s%%", *filters.Search)},
+		}
+		if number, ok := parseOrderNumber(*filters.Search); ok {
+			searchedNumber = &number
+			matches = append(matches, squirrel.Eq{"o.order_number": number})
+		}
+		baseBuilder = baseBuilder.Join("customers c ON c.id = o.customer_id").Where(matches)
 	}
 
 	if filters.ProductId != nil {
@@ -82,7 +92,12 @@ func (r *PgOrderRepository) FindAll(ctx context.Context, pagination domain.Pagin
 		WHERE c.id = o.customer_id
 	) AS customer`
 
-	queryBuilder := baseBuilder.
+	queryBuilder := baseBuilder
+	if searchedNumber != nil {
+		queryBuilder = queryBuilder.OrderByClause("o.order_number = ? DESC", *searchedNumber)
+	}
+
+	queryBuilder = queryBuilder.
 		Columns(
 			"o.id",
 			"o.order_number",
@@ -96,7 +111,7 @@ func (r *PgOrderRepository) FindAll(ctx context.Context, pagination domain.Pagin
 			"o.print_status",
 		).
 		Column(customerQuery).
-		OrderBy("o.pickup_date DESC").
+		OrderBy(pickupLocalDate+" ASC", "o.created_at DESC", "o.id").
 		Limit(uint64(pagination.Limit)).
 		Offset(uint64(offset))
 
