@@ -16,10 +16,12 @@ func errorStatus(err error) int {
 	return http.StatusInternalServerError
 }
 
+const maxPageLimit = 100
+
 func parsePagination(limitParam, pageParam string) (domain.Pagination, error) {
 	limit, err := strconv.Atoi(limitParam)
-	if err != nil || limit < 1 {
-		return domain.Pagination{}, fmt.Errorf("limit must be a positive integer")
+	if err != nil || limit < 1 || limit > maxPageLimit {
+		return domain.Pagination{}, fmt.Errorf("limit must be an integer between 1 and %d", maxPageLimit)
 	}
 
 	page, err := strconv.Atoi(pageParam)

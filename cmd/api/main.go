@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -51,7 +53,8 @@ func main() {
 		log.Fatal("failed to set up the upload storage", err)
 	}
 
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.Recovery(), gin.LoggerWithConfig(gin.LoggerConfig{Formatter: accessLogWithoutQuery}))
 
 	corsConfig := cors.Config{
 		AllowOrigins:     strings.Split(os.Getenv("ALLOWED_ORIGINS"), ","),
@@ -159,4 +162,10 @@ func reportRoutes(router *gin.RouterGroup, pool *pgxpool.Pool) {
 	reportController := controller.NewReportController(reportUseCase)
 
 	router.GET("/reports/sales", reportController.GetSales)
+}
+
+func accessLogWithoutQuery(p gin.LogFormatterParams) string {
+	path, _, _ := strings.Cut(p.Path, "?")
+	return fmt.Sprintf("[GIN] %s | %3d | %13v | %15s | %-7s %s\n",
+		p.TimeStamp.Format(time.RFC3339), p.StatusCode, p.Latency, p.ClientIP, p.Method, path)
 }
