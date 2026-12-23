@@ -9,6 +9,7 @@ import (
 	"github.com/deividr/zion-api/internal/infra/logger"
 	"github.com/deividr/zion-api/internal/usecase"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type OrderController struct {
@@ -44,7 +45,16 @@ func (c *OrderController) GetAll(ctx *gin.Context) {
 		return
 	}
 
-	orders, pagination, err := c.useCase.GetAll(ctx.Request.Context(), pagination, domain.FindAllOrderFilters{Search: &search, PickupDateStart: pickupDateStart, PickupDateEnd: pickupDateEnd})
+	filters := domain.FindAllOrderFilters{Search: &search, PickupDateStart: pickupDateStart, PickupDateEnd: pickupDateEnd}
+	if productId := ctx.Query("productId"); productId != "" {
+		if err := uuid.Validate(productId); err != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid productId param"})
+			return
+		}
+		filters.ProductId = &productId
+	}
+
+	orders, pagination, err := c.useCase.GetAll(ctx.Request.Context(), pagination, filters)
 	if err != nil {
 		c.logger.Error("Error fetching orders", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Fetching orders fatal failed"})

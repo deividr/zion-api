@@ -56,6 +56,7 @@ type FindAllOrderFilters struct {
 	PickupDateStart time.Time
 	PickupDateEnd   time.Time
 	Search          *string
+	ProductId       *string
 }
 
 type OrderRepository interface {

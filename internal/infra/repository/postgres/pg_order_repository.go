@@ -46,6 +46,15 @@ func (r *PgOrderRepository) FindAll(ctx context.Context, pagination domain.Pagin
 			})
 	}
 
+	if filters.ProductId != nil {
+		baseBuilder = baseBuilder.Where(squirrel.Expr(`EXISTS (
+			SELECT 1
+			FROM order_products op
+			LEFT JOIN order_sub_products osp ON osp.order_product_id = op.id
+			WHERE op.order_id = o.id AND ? IN (op.product_id, osp.product_id)
+		)`, *filters.ProductId))
+	}
+
 	countBuilder := baseBuilder.Column("count(DISTINCT o.id)")
 
 	totalCountQuery, totalCountArgs, err := countBuilder.ToSql()
