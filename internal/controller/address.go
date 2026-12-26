@@ -11,7 +11,7 @@ import (
 )
 
 var duplicateAddressResponse = gin.H{
-	"message": "This address is already registered for this customer",
+	"message": "Este endereço já está cadastrado para este cliente",
 	"error":   "duplicate_address",
 }
 

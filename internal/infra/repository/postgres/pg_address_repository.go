@@ -195,6 +195,10 @@ func (r *PgAddressRepository) findLinkedAddress(ctx context.Context, addressId s
 }
 
 func (r *PgAddressRepository) linkAddress(ctx context.Context, tx pgx.Tx, customerId string, newAddress domain.NewAddress) (string, error) {
+	if err := requireNewLocation(ctx, tx, customerId, newAddress); err != nil {
+		return "", err
+	}
+
 	addressId, err := r.findOrCreateAddress(ctx, tx, newAddress)
 	if err != nil {
 		return "", err
@@ -216,11 +220,7 @@ func (r *PgAddressRepository) linkAddress(ctx context.Context, tx pgx.Tx, custom
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
-			number := ""
-			if newAddress.Number != nil {
-				number = *newAddress.Number
-			}
-			return "", domain.NewDuplicateAddressError(customerId, newAddress.Cep, number)
+			return "", duplicateAddress(customerId, newAddress)
 		}
 		return "", fmt.Errorf("error creating relationship between address and customer: %w", err)
 	}
@@ -233,9 +233,9 @@ func (r *PgAddressRepository) findOrCreateAddress(ctx context.Context, tx pgx.Tx
 	err := tx.QueryRow(ctx, `
 		SELECT id
 		FROM addresses
-		WHERE cep = $1 AND number IS NOT DISTINCT FROM $2
+		WHERE cep = $1 AND number IS NOT DISTINCT FROM $2 AND aditional_details IS NOT DISTINCT FROM $3
 		LIMIT 1
-	`, newAddress.Cep, newAddress.Number).Scan(&addressId)
+	`, newAddress.Cep, newAddress.Number, newAddress.AditionalDetails).Scan(&addressId)
 	if err == nil {
 		return addressId, nil
 	}
@@ -265,6 +265,33 @@ func (r *PgAddressRepository) findOrCreateAddress(ctx context.Context, tx pgx.Tx
 	}
 
 	return addressId, nil
+}
+
+func requireNewLocation(ctx context.Context, tx pgx.Tx, customerId string, newAddress domain.NewAddress) error {
+	var isRegistered bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM address_customers ac
+			JOIN addresses a ON a.id = ac.address_id
+			WHERE ac.customer_id = $1 AND a.cep = $2 AND a.number IS NOT DISTINCT FROM $3
+		)
+	`, customerId, newAddress.Cep, newAddress.Number).Scan(&isRegistered)
+	if err != nil {
+		return fmt.Errorf("error checking customer addresses: %w", err)
+	}
+	if isRegistered {
+		return duplicateAddress(customerId, newAddress)
+	}
+	return nil
+}
+
+func duplicateAddress(customerId string, newAddress domain.NewAddress) error {
+	number := ""
+	if newAddress.Number != nil {
+		number = *newAddress.Number
+	}
+	return domain.NewDuplicateAddressError(customerId, newAddress.Cep, number)
 }
 
 type execer interface {

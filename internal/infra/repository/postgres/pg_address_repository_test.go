@@ -179,3 +179,36 @@ func TestFindAddressByMalformedIdIsNotFound(t *testing.T) {
 		t.Errorf("FindByCustomerId err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestCreateAddressKeepsTheComplementOfEachCustomerInTheSameBuilding(t *testing.T) {
+	repo, pool, customerID := setupAddressTest(t)
+	ctx := context.Background()
+
+	var neighborID string
+	if err := pool.QueryRow(ctx,
+		"INSERT INTO customers (name, phone) VALUES ('Vizinho', '11888888888') RETURNING id").Scan(&neighborID); err != nil {
+		t.Fatal(err)
+	}
+
+	mine := newAddress("01001000", "1", nil)
+	mine.AditionalDetails = ptr("Apto 11")
+	if _, err := repo.Create(ctx, customerID, mine); err != nil {
+		t.Fatal(err)
+	}
+
+	theirs := newAddress("01001000", "1", nil)
+	theirs.AditionalDetails = ptr("Apto 22")
+	created, err := repo.Create(ctx, neighborID, theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *created.AditionalDetails != "Apto 22" {
+		t.Errorf("complement = %q, want Apto 22", *created.AditionalDetails)
+	}
+
+	_, err = repo.Create(ctx, customerID, theirs)
+	var duplicate *domain.DuplicateAddressError
+	if !errors.As(err, &duplicate) {
+		t.Errorf("err = %v, want DuplicateAddressError for the same CEP and number", err)
+	}
+}
