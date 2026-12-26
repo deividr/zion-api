@@ -176,3 +176,36 @@ func (r *PgReportRepository) CategorySales(ctx context.Context, period domain.Re
 
 	return categories, rows.Err()
 }
+
+func (r *PgReportRepository) TopCustomers(ctx context.Context, period domain.ReportPeriod, limit int) ([]domain.CustomerSales, error) {
+	query := `
+		SELECT
+			c.id,
+			c.name,
+			count(DISTINCT o.id) AS orders,
+			COALESCE(round(sum(` + lineSales + `)), 0)::bigint AS sales
+		FROM orders o
+		JOIN customers c ON c.id = o.customer_id
+		LEFT JOIN order_products op ON op.order_id = o.id AND ` + notDeliveryFee + `
+		WHERE ` + periodOrdersFilter + `
+		GROUP BY c.id, c.name
+		ORDER BY orders DESC, sales DESC, c.name
+		LIMIT $3`
+
+	rows, err := r.db.Query(ctx, query, append(periodArgs(period), limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("error fetching top customers: %w", err)
+	}
+	defer rows.Close()
+
+	customers := []domain.CustomerSales{}
+	for rows.Next() {
+		var customer domain.CustomerSales
+		if err := rows.Scan(&customer.CustomerId, &customer.Name, &customer.Orders, &customer.Sales); err != nil {
+			return nil, fmt.Errorf("error scanning top customers: %w", err)
+		}
+		customers = append(customers, customer)
+	}
+
+	return customers, rows.Err()
+}

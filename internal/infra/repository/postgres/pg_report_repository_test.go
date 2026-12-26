@@ -250,3 +250,41 @@ func TestSalesReportCountsAnOrderWithOnlyADeliveryFee(t *testing.T) {
 		t.Errorf("products = %+v, categories = %+v, want none", products, categories)
 	}
 }
+
+func TestTopCustomersRanksByOrdersAndIgnoresDeletedOnesAndDeliveryFees(t *testing.T) {
+	f := setupReportTest(t)
+	ctx := context.Background()
+	frequent := f.customerID
+
+	f.order(t, "2026-12-21T15:00:00Z", false, false, reportLine{"Frango", "UN", 1, 1000}, reportLine{"Rondelli", "KG", 500, 6000})
+	f.order(t, "2026-12-22T15:00:00Z", true, false, reportLine{"ENTREGA DE 5KM", "UN", 1, 1200})
+
+	var bigSpender string
+	if err := f.pool.QueryRow(ctx,
+		"INSERT INTO customers (name, phone) VALUES ('Outro', '11888888888') RETURNING id").Scan(&bigSpender); err != nil {
+		t.Fatal(err)
+	}
+	f.customerID = bigSpender
+	f.order(t, "2026-12-21T15:00:00Z", false, false, reportLine{"Frango", "UN", 10, 1000})
+	f.order(t, "2026-12-21T16:00:00Z", false, true, reportLine{"Frango", "UN", 10, 1000})
+	f.order(t, "2026-11-21T16:00:00Z", false, false, reportLine{"Frango", "UN", 10, 1000})
+
+	repo := NewPgReportRepository(f.pool)
+	week := domain.ReportPeriod{Start: reportDate(t, "2026-12-21"), End: reportDate(t, "2026-12-27")}
+
+	customers, err := repo.TopCustomers(ctx, week, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.CustomerSales{
+		{CustomerId: frequent, Name: "Cliente", Orders: 2, Sales: 4000},
+		{CustomerId: bigSpender, Name: "Outro", Orders: 1, Sales: 10000},
+	}
+	if !reflect.DeepEqual(customers, want) {
+		t.Errorf("customers = %+v, want %+v", customers, want)
+	}
+
+	if first, err := repo.TopCustomers(ctx, week, 1); err != nil || len(first) != 1 {
+		t.Errorf("limited to 1 = %+v, %v", first, err)
+	}
+}

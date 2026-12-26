@@ -8,7 +8,10 @@ import (
 	"github.com/deividr/zion-api/internal/domain"
 )
 
-const maxReportPeriodDays = 366
+const (
+	maxReportPeriodDays = 366
+	topCustomersLimit   = 10
+)
 
 type ReportUseCase struct {
 	repo domain.ReportRepository
@@ -49,6 +52,11 @@ func (uc *ReportUseCase) GetSalesReport(ctx context.Context, start, end string) 
 		return nil, fmt.Errorf("erro ao buscar vendas por categoria: %w", err)
 	}
 
+	customers, err := uc.repo.TopCustomers(ctx, period, topCustomersLimit)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao buscar clientes mais ativos: %w", err)
+	}
+
 	return &domain.SalesReport{
 		Start:           period.Start.Format(domain.ReportDateLayout),
 		End:             period.End.Format(domain.ReportDateLayout),
@@ -57,6 +65,7 @@ func (uc *ReportUseCase) GetSalesReport(ctx context.Context, start, end string) 
 		Days:            days,
 		Products:        products,
 		Categories:      categories,
+		Customers:       customers,
 	}, nil
 }
 

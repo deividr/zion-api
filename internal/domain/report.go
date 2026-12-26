@@ -43,6 +43,13 @@ type CategorySales struct {
 	Sales int64  `json:"sales"`
 }
 
+type CustomerSales struct {
+	CustomerId string `json:"customerId"`
+	Name       string `json:"name"`
+	Orders     int    `json:"orders"`
+	Sales      int64  `json:"sales"`
+}
+
 type SalesReport struct {
 	Start           string          `json:"start"`
 	End             string          `json:"end"`
@@ -51,6 +58,7 @@ type SalesReport struct {
 	Days            []DailySales    `json:"days"`
 	Products        []ProductSales  `json:"products"`
 	Categories      []CategorySales `json:"categories"`
+	Customers       []CustomerSales `json:"customers"`
 }
 
 type ReportRepository interface {
@@ -58,4 +66,5 @@ type ReportRepository interface {
 	DailySales(ctx context.Context, period ReportPeriod) ([]DailySales, error)
 	ProductSales(ctx context.Context, period ReportPeriod) ([]ProductSales, error)
 	CategorySales(ctx context.Context, period ReportPeriod) ([]CategorySales, error)
+	TopCustomers(ctx context.Context, period ReportPeriod, limit int) ([]CustomerSales, error)
 }
