@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/deividr/zion-api/internal/domain"
@@ -52,6 +53,15 @@ func (c *OrderController) GetAll(ctx *gin.Context) {
 			return
 		}
 		filters.ProductId = &productId
+	}
+
+	if isPickedUpParam := ctx.Query("isPickedUp"); isPickedUpParam != "" {
+		isPickedUp, err := strconv.ParseBool(isPickedUpParam)
+		if err != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid isPickedUp param"})
+			return
+		}
+		filters.IsPickedUp = &isPickedUp
 	}
 
 	orders, pagination, err := c.useCase.GetAll(ctx.Request.Context(), pagination, filters)
@@ -152,6 +162,26 @@ func (c *OrderController) RequestPrint(ctx *gin.Context) {
 	if err != nil {
 		c.logger.Error("Failed to request print", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"message": "Failed to request print"})
+		return
+	}
+
+	ctx.Status(http.StatusNoContent)
+}
+
+type pickupInput struct {
+	IsPickedUp *bool `json:"isPickedUp" binding:"required"`
+}
+
+func (c *OrderController) SetPickedUp(ctx *gin.Context) {
+	var input pickupInput
+	if err := ctx.ShouldBindJSON(&input); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"message": "Invalid pickup data"})
+		return
+	}
+
+	if err := c.useCase.SetPickedUp(ctx.Request.Context(), ctx.Param("id"), *input.IsPickedUp); err != nil {
+		c.logger.Error("Failed to save order pickup", err)
+		ctx.JSON(errorStatus(err), gin.H{"message": "Failed to save order pickup"})
 		return
 	}
 

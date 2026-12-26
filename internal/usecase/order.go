@@ -26,7 +26,6 @@ type UpdateOrderInput struct {
 	Employee     string                `json:"employee"`
 	OrderLocal   *string               `json:"orderLocal"`
 	Observations *string               `json:"observations"`
-	IsPickedUp   *bool                 `json:"isPickedUp"`
 	Products     []domain.OrderProduct `json:"products"`
 }
 
@@ -59,7 +58,6 @@ func (uc *OrderUseCase) Update(ctx context.Context, input UpdateOrderInput) erro
 		Employee:     input.Employee,
 		OrderLocal:   input.OrderLocal,
 		Observations: input.Observations,
-		IsPickedUp:   input.IsPickedUp,
 		Products:     input.Products,
 	}
 
@@ -134,6 +132,13 @@ func (uc *OrderUseCase) SetPrintResult(ctx context.Context, id string, success b
 func (uc *OrderUseCase) RequestPrint(ctx context.Context, id string) error {
 	if err := uc.repo.RequestPrint(ctx, id); err != nil {
 		return fmt.Errorf("error requesting print: %w", err)
+	}
+	return nil
+}
+
+func (uc *OrderUseCase) SetPickedUp(ctx context.Context, id string, isPickedUp bool) error {
+	if err := uc.repo.SetPickedUp(ctx, id, isPickedUp); err != nil {
+		return fmt.Errorf("error saving order pickup: %w", err)
 	}
 	return nil
 }

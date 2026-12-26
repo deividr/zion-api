@@ -65,6 +65,10 @@ func (r *PgOrderRepository) FindAll(ctx context.Context, pagination domain.Pagin
 		)`, *filters.ProductId))
 	}
 
+	if filters.IsPickedUp != nil {
+		baseBuilder = baseBuilder.Where("COALESCE(o.is_picked_up, false) = ?", *filters.IsPickedUp)
+	}
+
 	countBuilder := baseBuilder.Column("count(DISTINCT o.id)")
 
 	totalCountQuery, totalCountArgs, err := countBuilder.ToSql()
@@ -350,7 +354,6 @@ func (r *PgOrderRepository) Update(ctx context.Context, order domain.Order) erro
 		Set("pickup_date", order.PickupDate).
 		Set("order_local", order.OrderLocal).
 		Set("observations", order.Observations).
-		Set("is_picked_up", order.IsPickedUp).
 		Set("address_id", addressID).
 		Set("print_status", domain.PrintStatusPending).
 		Set("print_requested_at", squirrel.Expr("now()")).
@@ -500,6 +503,18 @@ func (r *PgOrderRepository) RequestPrint(ctx context.Context, id string) error {
 	`, id)
 	if err != nil {
 		return notFoundOr(err, "error requesting print")
+	}
+	return requireAffected(tag, "order not found")
+}
+
+func (r *PgOrderRepository) SetPickedUp(ctx context.Context, id string, isPickedUp bool) error {
+	tag, err := r.db.Exec(ctx, `
+		UPDATE orders
+		SET is_picked_up = $2, updated_at = now()
+		WHERE id = $1 AND is_deleted = false
+	`, id, isPickedUp)
+	if err != nil {
+		return notFoundOr(err, "error saving order pickup")
 	}
 	return requireAffected(tag, "order not found")
 }

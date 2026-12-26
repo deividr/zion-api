@@ -57,6 +57,7 @@ type FindAllOrderFilters struct {
 	PickupDateEnd   time.Time
 	Search          *string
 	ProductId       *string
+	IsPickedUp      *bool
 }
 
 type OrderRepository interface {
@@ -68,4 +69,5 @@ type OrderRepository interface {
 	ClaimNextPrint(ctx context.Context, staleAfter time.Duration) (*Order, error)
 	SetPrintResult(ctx context.Context, id string, success bool) error
 	RequestPrint(ctx context.Context, id string) error
+	SetPickedUp(ctx context.Context, id string, isPickedUp bool) error
 }
